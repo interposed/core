@@ -105,8 +105,39 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 		fmt.Fprintf(os.Stderr, "interposed run: program policy: %v\n", err)
 		return 1
 	}
-	for _, r := range deferred {
-		fmt.Fprintf(os.Stderr, "interposed run: note: egress rule needs name/CIDR resolution, not programmed: %+v\n", r)
+	if len(deferred) > 0 {
+		// Host rules naming DNS names: resolve and program them (allow < quarantine
+		// < deny rank is the loader's), mirroring core's own run command.
+		_, failed, err := ld.ResolveAndProgram(deferred, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed run: program host rules: %v\n", err)
+			return 1
+		}
+		for _, r := range failed {
+			fmt.Fprintf(os.Stderr, "interposed run: warning: egress host %q did not resolve; rule not programmed (unreachable under default-deny)\n", r.Host)
+		}
+		for _, r := range deferred {
+			switch r.Action {
+			case policy.Allow:
+				// Allowed names feed the in-kernel DNS observer: addresses the
+				// watched process resolves are learned as they appear, so
+				// wildcards become enforceable and TTL churn needs no refresh.
+				if err := ld.AllowName(r.Host); err != nil {
+					fmt.Fprintf(os.Stderr, "interposed run: warning: observer pattern %q: %v\n", r.Host, err)
+				}
+			case policy.Deny:
+				// Deny names also land in the SNI deny set (best-effort depth
+				// beyond resolved addresses; the address floor is the backstop).
+				if err := ld.DenySNI(r.Host); err != nil {
+					fmt.Fprintf(os.Stderr, "interposed run: warning: sni deny %q: %v\n", r.Host, err)
+				}
+			case policy.Quarantine:
+				// A quarantined name is held at the addresses it resolved to
+				// just now (kernel verdict 3, openable only by a scoped
+				// grant). There is no learned-set form of a hold, so address
+				// drift after start is governed by the egress default.
+			}
+		}
 	}
 
 	deny := map[enforcer.FileID]bool{}
