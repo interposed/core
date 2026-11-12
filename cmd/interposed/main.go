@@ -1,13 +1,17 @@
+//go:build unix
+
 // Command interposed is the daemon CLI for the composed stack: enforcer +
 // identity + consent. Pure subcommands, text in and text out, no interactive
 // TUI, no styled output, nothing that probes the terminal.
 //
 //	interposed version
-//	interposed status  --policy <file.yaml>   show the assembled composition
+//	interposed status --policy <file.yaml>              show the assembled composition
+//	interposed run    <file.yaml> -- <command> [args]   enforce the trio on a command (Linux, root)
+//	interposed run    --pid <pid> <file.yaml>           enforce the trio on a running process tree
 //
-// The enforcing `run` subcommand (attach the kernel enforcer and govern a
-// workload) lands with the loader; today `status` assembles the composition
-// with the no-op enforcer so the wiring is inspectable on any platform.
+// `run` composes core's kernel enforcer with the human-gate consent ceremony:
+// an unknown binary is routed to the gate rather than held. `status` assembles
+// and prints the composition on any platform.
 package main
 
 import (
@@ -16,6 +20,7 @@ import (
 	"os"
 	"sort"
 
+	"github.com/interposed/core/runner"
 	interposed "github.com/interposed/interposed"
 )
 
@@ -28,10 +33,15 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case runner.StubSentinel:
+		// Re-exec trampoline for `run`: stop, wait to be watched, exec the target.
+		runner.RunStub(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("interposed %s\n", Version)
 	case "status":
 		os.Exit(statusCmd(os.Args[2:]))
+	case "run":
+		os.Exit(runCmd(os.Args[2:]))
 	case "help", "-h", "--help":
 		usage(os.Stdout)
 	default:
@@ -46,7 +56,9 @@ func usage(w *os.File) {
 
 usage:
   interposed version
-  interposed status --policy <file.yaml>   show the assembled composition
+  interposed status --policy <file.yaml>              show the assembled composition
+  interposed run    <file.yaml> -- <command> [args]   enforce the trio (Linux, root)
+  interposed run    --pid <pid> <file.yaml>           enforce the trio on a running tree
 
 exit status is non-zero on any error.
 `)

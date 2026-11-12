@@ -1,58 +1,55 @@
 # Wiring the three pieces
 
-How `adapters` finishes connecting aauth-go and human-gate to core's seams. The
-adapters already implement the seam interfaces (so the composition builds and
-type-checks); what remains is replacing the marked bodies with the real calls.
-Each is local and typed — no interface changes.
+How `adapters` connects aauth-go and human-gate to core's seams. The identity
+and consent wiring and the Linux enforcer are **done** (below); what remains is
+the per-agent identity on the kernel event path and the platform on top.
 
-## Identity: aauth-go → `seam.IdentityResolver`
+## Identity: aauth-go → `seam.IdentityResolver` — DONE
 
-`adapters.AAuthIdentity.Resolve` today returns an unverified pid principal. To
-finish:
+`adapters.AAuthIdentity.Resolve` verifies a presented AAuth token and maps it to
+a `Principal`.
 
-1. Add `github.com/aauth-dev/aauth-go` to `go.mod` (replace → `../aauth-go`).
-2. When `Subject.SignedToken` is present, verify it with aauth-go and map its
-   `AuthClaims` onto the `Principal`: subject → `ID`, the `cnf.jwk` thumbprint →
-   an attr, `parent_agent` → `Parent`, and set `Verified = true` only on a valid
-   signature. Fail closed (stay unverified) on a bad one.
-3. This is the fix for the gap the aauth-usage audit found: today the kernel
-   path maps pid→principal by `/proc` parentage and never consults aauth. The
-   resolver is where identity becomes AAuth instead of a pid shortcut. The
-   resolver should also be consulted on the kernel event path, not only the
-   cooperative HTTP door.
+- `go.mod` requires `github.com/aauth-dev/aauth-go` (replace → `../aauth-go`).
+- When `Subject.SignedToken` is present and a trust anchor (`Verify.Resolver`) is
+  configured, it calls `aauth.VerifyAuthToken`; on success it maps the
+  `AuthClaims` (subject → `ID`, the `cnf` thumbprint, `ps`, `scope`, `tenant` →
+  attrs, `Verified = true`). No token, no anchor, or a bad signature all fail
+  closed (unverified). Mapping + fail-closed paths are unit-tested in `adapters/`.
+- **Remaining:** the resolver is consulted only where a caller passes a `Subject`
+  with a token. Threading a verified principal onto the **kernel event path**
+  (so a watched exec/connect carries an agent identity) is the next step and is
+  deliberately not wired into the run loop yet — the owner is keeping per-agent
+  identity out of the enforce loop for now. `parent_agent` → `Parent` chaining
+  comes from the agent-token path, not `AuthClaims`; left for that step.
 
-## Consent: human-gate → `seam.ApprovalGate`
+## Consent: human-gate → `seam.ApprovalGate` — DONE
 
-`adapters.HumanGate.Decide` today fails closed (denies, since no gate is set).
-To finish:
+The composition uses human-gate's `coregate.Gate` directly (it implements
+`seam.ApprovalGate`), so there is no stub adapter to finish.
 
-1. Add `github.com/interposed/human-gate` to `go.mod` (replace → the local
-   checkout). **Watch the build:** the `humangate` package may pull a FIDO2 /
-   libfido2 backend that needs CGO; if so, import only the pure `Approver`
-   interface + `Request` type and keep the libfido2 backend behind its build tag
-   / the separate bridge process, so this daemon builds without libfido2 on the
-   dev machine. The human-gate repo now carries a `coregate` adapter for exactly
-   this (a `humangate.Approver` → `seam.ApprovalGate` shim).
-2. Hold a `humangate.Approver` in `HumanGate`; in `Decide`, build a
-   `humangate.Request` from the `ApprovalRequest` (principal, kind, target,
-   reason) and call `RequireApproval`. Map approval → `DecisionAllow`, refusal or
-   timeout → `DecisionDeny`.
-3. The zero value stays fail-closed, so a daemon with no gate configured never
-   silently allows an "ask".
+- `go.mod` requires `github.com/interposed/human-gate` (replace → the local
+  checkout) plus the transitive `keys-pub/go-libfido2` replace. Confirmed:
+  importing `coregate`/`humangate` is pure Go — libfido2 is isolated in the
+  `cmd/humangate-fido-bridge` process, so this daemon builds CGO-off.
+- `coregate.Gate{Approver: ...}` builds a `humangate.Request` from the
+  `ApprovalRequest` and calls the approver; approval → `DecisionAllow`,
+  refusal/timeout/error → `DecisionDeny`. The zero value (no approver) is
+  fail-closed. `interposed run` wires `humangate.NewTTYApprover()` by default;
+  the FIDO2 / route approver plugs in via the same seam.
 
-## Enforcer: core (BPF-LSM) via the loader
+## Enforcer: core (BPF-LSM) via the loader — DONE
 
-`Assemble` takes an `enforcer.Enforcer`; `AssembleDefault` passes the no-op.
-The Linux build passes the kernel enforcer from core's loader (cilium/ebpf),
+`interposed run` builds the kernel enforcer from core's loader (cilium/ebpf),
 which loads the verified BPF objects, attaches the LSM links + tracepoints, and
-shares the maps. That loader is the "attach eBPF easily" piece and is the next
-build step.
+shares the maps, then drives core's `runner` with the consent gate above. Proven
+on Linux 6.12 (allow runs, deny blocks, unknown held or consent-resolved).
 
-## Order
+## Remaining
 
-1. Loader in core (attach the already-verifier-passing BPF). Enforce/observe is
-   already in core (the `enforcement_mode` map + policy posture).
-2. Identity wiring (aauth-go) — above.
-3. Consent wiring (human-gate) — above.
-4. Build the platform (org, grants, fleet, vault) on top, in this repo.
-5. Archive the legacy daemon once parity is reached here.
+1. Per-agent identity on the kernel event path (resolve the watched actor via
+   aauth and carry the `Principal` into the decision/consent context).
+2. The escalation / authority / routing plane (allow/deny/escalate by an
+   authorized actor, policy mutation on authority, delegation to another enrolled
+   decision-maker). Build on aauth-go's delegation surface.
+3. The platform (org, grants, fleet, vault) on top, in this repo.
+4. Archive the legacy daemon once parity is reached here.

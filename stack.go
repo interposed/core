@@ -9,27 +9,35 @@ import (
 	"github.com/interposed/core/enforcer"
 	"github.com/interposed/core/seam"
 	"github.com/interposed/core/seam/defaults"
+	"github.com/interposed/human-gate/coregate"
 	"github.com/interposed/interposed/adapters"
 )
 
 // Assemble wires the full trio: the enforcer, a file policy source, an OCSF
-// audit sink, the aauth identity resolver, and the human-gate approval gate.
-// It takes the policy file path and the enforcer to run (the kernel enforcer on
-// Linux, or a no-op elsewhere / for tests).
-func Assemble(policyPath string, e enforcer.Enforcer) *compose.Composition {
+// audit sink, an identity resolver, and an approval gate. The caller supplies
+// the enforcer (the kernel enforcer on Linux, or a no-op elsewhere / for
+// tests), the identity resolver (the real aauth resolver, configured with its
+// trust anchor), and the consent gate (human-gate's coregate shim over an
+// approver). Both the identity and consent seams are fail-closed in their zero
+// value, so a half-configured daemon denies rather than fabricates trust.
+func Assemble(policyPath string, e enforcer.Enforcer, id seam.IdentityResolver, gate seam.ApprovalGate) *compose.Composition {
 	return compose.Trio(
 		e,
 		defaults.FilePolicySource{Path: policyPath},
 		defaults.NewOCSFSink(nil),
-		adapters.AAuthIdentity{},
-		adapters.HumanGate{},
+		id,
+		gate,
 	)
 }
 
-// AssembleDefault uses the no-op enforcer, for inspection and tests on any
-// platform. The Linux build swaps in the kernel enforcer (loader, next step).
+// AssembleDefault wires the trio for inspection and tests on any platform: the
+// no-op enforcer, the real aauth resolver with no trust anchor (so it resolves
+// every actor to an honest unverified principal), and the coregate consent gate
+// with no approver (so every "ask" is fail-closed denied). It composes the real
+// adapter types -- the wiring is genuine, only the trust anchor and the approver
+// are left unset.
 func AssembleDefault(policyPath string) *compose.Composition {
-	return Assemble(policyPath, enforcer.NewNoop())
+	return Assemble(policyPath, enforcer.NewNoop(), adapters.AAuthIdentity{}, coregate.Gate{})
 }
 
 // Seams names the wired implementations, for `interposed status`.
@@ -38,8 +46,12 @@ func Seams(c *compose.Composition) map[string]string {
 		switch v.(type) {
 		case adapters.AAuthIdentity:
 			return "aauth-go (identity)"
-		case adapters.HumanGate:
+		case coregate.Gate:
 			return "human-gate (consent)"
+		case defaults.AnonymousIdentity:
+			return "anonymous (no identity)"
+		case defaults.AutoDeny:
+			return "fail-closed (no consent)"
 		case defaults.FilePolicySource:
 			return "file policy source"
 		case *defaults.OCSFSink:
@@ -47,7 +59,6 @@ func Seams(c *compose.Composition) map[string]string {
 		}
 		return "default"
 	}
-	_ = seam.Anonymous // keep seam imported for the adapter contract
 	return map[string]string{
 		"tier":     string(c.Tier()),
 		"policy":   name(c.Policy),

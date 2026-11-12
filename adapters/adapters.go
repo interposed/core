@@ -1,88 +1,96 @@
 // Package adapters holds the implementations of core's seams that make the
 // interposed daemon the three pieces together: the enforcer (core), identity
-// (aauth-go), and consent (human-gate). Tonight these are the integration
-// points, wired to build green; the real aauth and human-gate calls are marked
-// and are the next step (see ../WIRING.md). They already satisfy the seam
-// interfaces, so swapping the body for the real call is local and typed.
+// (aauth-go), and consent (human-gate). The identity resolver here does real
+// AAuth token verification; the consent gate is human-gate's coregate shim,
+// used directly by the composition (see ../stack.go). Each satisfies a core
+// seam, so the composition is typed and pluggable.
 package adapters
 
 import (
 	"context"
 
-	"github.com/interposed/core/enforcer"
+	aauth "github.com/aauth-dev/aauth-go"
 	"github.com/interposed/core/seam"
 )
 
 // AAuthIdentity is the IdentityResolver backed by aauth-go. It resolves a
-// Subject (pid + binary + optional AAuth-signed token) to a Principal, setting
-// Verified only when a signature is checked.
+// Subject (pid + binary + optional AAuth-signed token) to a Principal, and sets
+// Verified only when the token's signature checks out under the configured
+// trust anchor.
 //
-// WIRING: when a SignedToken is present, verify it with aauth-go and map its
-// AuthClaims (subject, cnf.jwk thumbprint, parent_agent) onto the Principal.
-// Until then it resolves to an unverified pid principal, which is the honest
-// default (never claim Verified without a checked signature).
-type AAuthIdentity struct{}
+// Configuration:
+//   - Resource is the resource URL this daemon represents (the token audience).
+//   - Verify carries the key resolver (aauth.StaticResolver for pinned keys on
+//     an air-gapped box, or a discovery resolver) plus clock/skew options.
+//
+// It fails closed on every uncertain path: no token, no configured resolver, or
+// an invalid signature all yield an UNVERIFIED principal -- never a fabricated
+// Verified. This is the fix for the aauth-usage gap (the kernel path mapping
+// pid->principal by /proc parentage and never consulting aauth): identity
+// becomes AAuth here, resolved from a checked signature, not a pid shortcut.
+type AAuthIdentity struct {
+	Resource string
+	Verify   aauth.AuthTokenVerifyOptions
+}
 
-func (AAuthIdentity) Resolve(_ context.Context, s seam.Subject) (seam.Principal, error) {
-	if len(s.SignedToken) == 0 {
+func (a AAuthIdentity) Resolve(ctx context.Context, s seam.Subject) (seam.Principal, error) {
+	// No credential presented, or no trust anchor configured: the honest
+	// unverified default. We never claim Verified without a checked signature.
+	if len(s.SignedToken) == 0 || a.Verify.Resolver == nil {
 		return seam.Anonymous(s.PID), nil
 	}
-	// TODO(wiring): aauth.VerifyAuthToken(s.SignedToken, opts) -> AuthClaims;
-	// map claims.Subject -> ID, claims thumbprint -> Attrs, parent -> Parent,
-	// Verified = true. Fail closed (unverified) on a bad signature.
+	claims, err := aauth.VerifyAuthToken(ctx, string(s.SignedToken), a.Resource, a.Verify)
+	if err != nil {
+		// A presented-but-invalid token is fail-closed: unverified, with the
+		// reason recorded for audit. It is never treated as a verified actor.
+		p := seam.Anonymous(s.PID)
+		p.Attrs = map[string]string{"auth_error": err.Error()}
+		return p, nil
+	}
+	return principalFromClaims(claims, s.PID), nil
+}
+
+// principalFromClaims maps verified AAuth claims onto a Principal. Kept separate
+// and pure so the mapping is unit-tested without crypto. Subject -> ID; the
+// confirmation-key thumbprint, PS, scope, and tenant become attrs; Verified is
+// true because only a verified *AuthClaims reaches here.
+func principalFromClaims(c *aauth.AuthClaims, pid int) seam.Principal {
+	attrs := map[string]string{}
+	if c.PS != "" {
+		attrs["ps"] = c.PS
+	}
+	if c.Scope != "" {
+		attrs["scope"] = c.Scope
+	}
+	if c.Tenant != "" {
+		attrs["tenant"] = c.Tenant
+	}
+	if jkt := confirmationThumbprint(c); jkt != "" {
+		attrs["jkt"] = jkt
+	}
+	id := c.Subject
+	if id == "" {
+		id = seam.Anonymous(pid).ID
+	}
 	return seam.Principal{
-		ID:       "pid:" + itoa(s.PID),
+		ID:       id,
 		Kind:     "agent",
-		Verified: false, // flips to true once aauth verification is wired
-	}, nil
+		Verified: true,
+		Attrs:    attrs,
+	}
 }
 
-// HumanGate is the ApprovalGate backed by human-gate. A mutating action routed
-// to "ask" is decided by a consent ceremony that knows who is asking.
-//
-// WIRING: hold a human-gate Approver; in Decide, build its Request from the
-// ApprovalRequest (principal, kind, target, reason) and call RequireApproval.
-// Map an approval to DecisionAllow, a refusal/timeout to DecisionDeny. The
-// zero value (no approver) is fail-closed: it denies, so a daemon with no gate
-// wired never silently allows an "ask".
-type HumanGate struct {
-	// Approver humangate.Approver  // set once human-gate is imported (WIRING.md)
-	hasGate bool
+// confirmationThumbprint returns the agent key's RFC 7638 thumbprint from the
+// cnf claim: the jkt directly if present, else computed from the embedded JWK.
+func confirmationThumbprint(c *aauth.AuthClaims) string {
+	if c.Cnf.JKT != "" {
+		return c.Cnf.JKT
+	}
+	if c.Cnf.JWK != nil {
+		return c.Cnf.JWK.Thumbprint()
+	}
+	return ""
 }
 
-func (g HumanGate) Decide(_ context.Context, _ seam.ApprovalRequest) (enforcer.Decision, error) {
-	if !g.hasGate {
-		return enforcer.DecisionDeny, nil // fail-closed: no human present
-	}
-	// TODO(wiring): g.Approver.RequireApproval(ctx, humangate.Request{...}) ->
-	// allow/deny.
-	return enforcer.DecisionDeny, nil
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
-}
-
-// compile-time assertions that the adapters satisfy the seams.
-var (
-	_ seam.IdentityResolver = AAuthIdentity{}
-	_ seam.ApprovalGate     = HumanGate{}
-)
+// compile-time assertion that the adapter satisfies the seam.
+var _ seam.IdentityResolver = AAuthIdentity{}
