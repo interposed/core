@@ -1,6 +1,6 @@
 module github.com/interposed/interposed
 
-go 1.26.5
+go 1.27.4
 
 require github.com/interposed/core v0.0.0
 
