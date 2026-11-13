@@ -1,0 +1,109 @@
+//go:build unix
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	acs "github.com/interposed/acs-go/pkg/acs"
+)
+
+// captureGuardian records every envelope method it receives and answers with a
+// fixed decision.
+type captureGuardian struct {
+	mu       sync.Mutex
+	methods  []string
+	decision acs.Decision
+	reason   string
+}
+
+func (c *captureGuardian) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req acs.Request
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	c.mu.Lock()
+	c.methods = append(c.methods, req.Method)
+	c.mu.Unlock()
+	resp := acs.Response{JSONRPC: "2.0", ID: req.ID, Result: &acs.Result{
+		Type: "final", ACSVersion: acs.Version, RequestID: req.Params.RequestID,
+		Decision: c.decision, Reasoning: c.reason,
+	}}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func promptJSON(prompt string) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"session_id":      "s1",
+		"hook_event_name": "UserPromptSubmit",
+		"prompt":          prompt,
+	})
+	return b
+}
+
+func TestUserPromptSubmitIsObservedSilently(t *testing.T) {
+	cg := &captureGuardian{decision: acs.DecisionAllow}
+	ts := httptest.NewServer(cg)
+	defer ts.Close()
+
+	out, mapped := runAcsHook(promptJSON("please delete everything"), ts.URL, 5*time.Second, "", "", nil)
+	if mapped || out != nil {
+		t.Fatalf("allowed prompt produced output %q; observation must be silent", out)
+	}
+	if len(cg.methods) != 1 || cg.methods[0] != acs.MethodUserMessage {
+		t.Fatalf("guardian saw %v, want one %s", cg.methods, acs.MethodUserMessage)
+	}
+}
+
+func TestUserPromptDenyBecomesBlock(t *testing.T) {
+	cg := &captureGuardian{decision: acs.DecisionDeny, reason: "prompt refused by policy"}
+	ts := httptest.NewServer(cg)
+	defer ts.Close()
+
+	out, mapped := runAcsHook(promptJSON("x"), ts.URL, 5*time.Second, "", "", nil)
+	if !mapped {
+		t.Fatal("explicit guardian deny was dropped")
+	}
+	var b blockOutput
+	if err := json.Unmarshal(out, &b); err != nil || b.Decision != "block" || b.Reason != "prompt refused by policy" {
+		t.Fatalf("got %s, want a block with the guardian's reason", out)
+	}
+}
+
+func TestUserPromptUnreachableGuardianDoesNotBrickSession(t *testing.T) {
+	out, mapped := runAcsHook(promptJSON("hello"), "http://127.0.0.1:1/acs", 300*time.Millisecond, "", "", nil)
+	if mapped || out != nil {
+		t.Fatalf("unreachable guardian produced output %q; telemetry loss must not block the user", out)
+	}
+}
+
+func TestPostToolUseEmitsToolCallResultForAnyTool(t *testing.T) {
+	cg := &captureGuardian{decision: acs.DecisionAllow}
+	ts := httptest.NewServer(cg)
+	defer ts.Close()
+
+	in, _ := json.Marshal(map[string]any{
+		"session_id":      "s1",
+		"hook_event_name": "PostToolUse",
+		"tool_name":       "Glob", // a tool the PreToolUse gate does NOT map
+		"tool_input":      map[string]string{"pattern": "**/*.go"},
+		"tool_response":   map[string]string{"stdout": "main.go"},
+	})
+	out, mapped := runAcsHook(in, ts.URL, 5*time.Second, "", "", nil)
+	if mapped || out != nil {
+		t.Fatalf("result observation produced output %q", out)
+	}
+	if len(cg.methods) != 1 || cg.methods[0] != acs.MethodToolCallResult {
+		t.Fatalf("guardian saw %v, want one %s", cg.methods, acs.MethodToolCallResult)
+	}
+}
+
+func TestEmptyPromptMapsToNothing(t *testing.T) {
+	out, mapped := runAcsHook(promptJSON(""), "http://127.0.0.1:1/acs", time.Second, "", "", nil)
+	if mapped || out != nil {
+		t.Fatalf("empty prompt produced output %q", out)
+	}
+}

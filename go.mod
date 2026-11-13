@@ -30,11 +30,14 @@ require (
 
 require (
 	github.com/aauth-dev/aauth-go v0.3.0
+	github.com/interposed/acs-go v0.0.0
 	github.com/interposed/human-gate v0.0.0
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/interposed/core => ../core
+replace github.com/interposed/acs-go => ../acs-go
+
+replace github.com/interposed/core => ../enforcer
 
 replace github.com/aauth-dev/aauth-go => ../aauth-go
 

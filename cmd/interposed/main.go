@@ -6,8 +6,8 @@
 //
 //	interposed version
 //	interposed status --policy <file.yaml>              show the assembled composition
-//	interposed run    <file.yaml> -- <command> [args]   enforce the trio on a command (Linux, root)
-//	interposed run    --pid <pid> <file.yaml>           enforce the trio on a running process tree
+//	interposed run    <file.yaml> -- <command> [args]   enforce the core on a command (Linux, root)
+//	interposed run    --pid <pid> <file.yaml>           enforce the core on a running process tree
 //
 // `run` composes core's kernel enforcer with the human-gate consent ceremony:
 // an unknown binary is routed to the gate rather than held. `status` assembles
@@ -42,6 +42,10 @@ func main() {
 		os.Exit(statusCmd(os.Args[2:]))
 	case "run":
 		os.Exit(runCmd(os.Args[2:]))
+	case "guardian":
+		os.Exit(guardianCmd(os.Args[2:]))
+	case "acs-hook":
+		os.Exit(acsHookCmd(os.Args[2:]))
 	case "help", "-h", "--help":
 		usage(os.Stdout)
 	default:
@@ -57,8 +61,10 @@ func usage(w *os.File) {
 usage:
   interposed version
   interposed status --policy <file.yaml>              show the assembled composition
-  interposed run    <file.yaml> -- <command> [args]   enforce the trio (Linux, root)
-  interposed run    --pid <pid> <file.yaml>           enforce the trio on a running tree
+  interposed run    <file.yaml> -- <command> [args]   enforce the core (Linux, root)
+  interposed run    --pid <pid> <file.yaml>           enforce the core on a running tree
+  interposed guardian --policy <file.yaml>            serve the OWASP ACS guardian (fail-closed)
+  interposed acs-hook                                 Claude Code PreToolUse shim -> guardian
 
 exit status is non-zero on any error.
 `)

@@ -1,0 +1,415 @@
+//go:build unix
+
+// The ACS front door: `interposed guardian` serves the OWASP Agent Control
+// Standard wire over the composed decision core, and `interposed acs-hook` is
+// the Claude Code PreToolUse shim that sends hook payloads to a running
+// guardian and maps the disposition back.
+//
+// Both are fail-closed: the guardian denies when it cannot decide, and the shim
+// denies when the guardian is unreachable (the reference implementation's
+// default is the opposite). The shim gates only the tools it can classify; for
+// an unmapped tool it emits nothing and leaves the host's normal permission
+// flow in charge rather than pretending to a verdict.
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
+	aauth "github.com/aauth-dev/aauth-go"
+	acs "github.com/interposed/acs-go/pkg/acs"
+	"github.com/interposed/core/enforcer"
+	"github.com/interposed/human-gate/coregate"
+	interposed "github.com/interposed/interposed"
+	"github.com/interposed/interposed/adapters"
+	"github.com/interposed/interposed/guardian"
+)
+
+// guardianCmd serves the ACS guardian on a local address.
+func guardianCmd(args []string) int {
+	fs := flag.NewFlagSet("guardian", flag.ContinueOnError)
+	policyPath := fs.String("policy", "", "path to a policy YAML file (required)")
+	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
+	askTimeout := fs.Duration("ask-timeout", guardian.DefaultAskTimeout, "cap on one consent ceremony")
+	askPassthrough := fs.Bool("ask-passthrough", false, "return ACS \"ask\" instead of resolving consent on the local gate")
+	resource := fs.String("resource", "", "aauth resource identifier this guardian represents (token audience)")
+	aauthIssuer := fs.String("aauth-issuer", "", "trusted aauth issuer (with --aauth-jwks)")
+	aauthJWKS := fs.String("aauth-jwks", "", "path to the trusted issuer's JWKS file")
+	hmacKeyID := fs.String("hmac-key-id", "", "key_id for envelope HMAC verification (with --hmac-secret-file)")
+	hmacSecretFile := fs.String("hmac-secret-file", "", "file holding the shared secret for envelope HMAC verification")
+	requireSig := fs.Bool("require-signature", false, "refuse any envelope without a valid signature")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *policyPath == "" {
+		fmt.Fprintln(os.Stderr, "interposed guardian: --policy is required")
+		return 2
+	}
+
+	id := adapters.AAuthIdentity{Resource: *resource}
+	identityNote := "aauth (no trust anchor: principals resolve unverified)"
+	if (*aauthIssuer != "") != (*aauthJWKS != "") {
+		// Half a trust anchor silently serving unverified principals is the
+		// kind of misconfiguration an operator misreads; refuse it the same
+		// way --require-signature without keys is refused.
+		fmt.Fprintln(os.Stderr, "interposed guardian: --aauth-issuer and --aauth-jwks must be set together")
+		return 2
+	}
+	if *aauthIssuer != "" && *aauthJWKS != "" {
+		data, err := os.ReadFile(*aauthJWKS)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed guardian: read jwks: %v\n", err)
+			return 1
+		}
+		var jwks aauth.JWKS
+		if err := json.Unmarshal(data, &jwks); err != nil {
+			fmt.Fprintf(os.Stderr, "interposed guardian: parse jwks: %v\n", err)
+			return 1
+		}
+		id.Verify = aauth.AuthTokenVerifyOptions{TokenVerifyOptions: aauth.TokenVerifyOptions{
+			Resolver: aauth.StaticResolver{*aauthIssuer: jwks},
+		}}
+		identityNote = "aauth (issuer " + *aauthIssuer + ", pinned JWKS)"
+	}
+
+	comp := interposed.Assemble(*policyPath, enforcer.NewNoop(), id, coregate.Gate{})
+	if err := comp.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "interposed guardian: %v\n", err)
+		return 1
+	}
+	dec := &guardian.Decider{Comp: comp, AskTimeout: *askTimeout, AskPassthrough: *askPassthrough}
+
+	g := acs.New(dec)
+	g.RequireSignature = *requireSig
+	sigNote := "off (transport only)"
+	if *hmacKeyID != "" && *hmacSecretFile != "" {
+		secret, err := os.ReadFile(*hmacSecretFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed guardian: read hmac secret: %v\n", err)
+			return 1
+		}
+		g.HMACKeys = acs.HMACKeys{*hmacKeyID: secret}
+		sigNote = "HMAC-SHA256 (key_id " + *hmacKeyID + ")"
+		if *requireSig {
+			sigNote += ", required"
+		}
+	} else if *requireSig {
+		// Required but no key configured: everything will be refused. Say so
+		// plainly rather than serving a guardian that denies all.
+		fmt.Fprintln(os.Stderr, "interposed guardian: --require-signature needs --hmac-key-id and --hmac-secret-file")
+		return 2
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/acs", g)
+	// Banner on stderr: stdout is the OCSF audit stream (JSON lines) and must
+	// stay machine-parseable (run-4 hardening note).
+	fmt.Fprintf(os.Stderr, "interposed guardian listening at http://%s/acs\n", *addr)
+	fmt.Fprintln(os.Stderr, "failure posture: deny (fail-closed, always)")
+	fmt.Fprintln(os.Stderr, "identity: "+identityNote)
+	fmt.Fprintln(os.Stderr, "envelope signatures: "+sigNote)
+
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	if err := srv.ListenAndServe(); err != nil {
+		fmt.Fprintf(os.Stderr, "interposed guardian: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// --- acs-hook: the Claude Code PreToolUse shim ------------------------------
+
+// hookInput is the Claude Code PreToolUse hook payload (the fields the shim
+// uses; the rest are ignored).
+type hookInput struct {
+	SessionID     string                     `json:"session_id"`
+	HookEventName string                     `json:"hook_event_name"`
+	ToolName      string                     `json:"tool_name"`
+	ToolInput     map[string]json.RawMessage `json:"tool_input"`
+	ToolResponse  json.RawMessage            `json:"tool_response"` // PostToolUse
+	Prompt        string                     `json:"prompt"`        // UserPromptSubmit
+}
+
+// blockOutput is the top-level blocking decision UserPromptSubmit hooks use.
+type blockOutput struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+}
+
+// hookOutput is the PreToolUse decision Claude Code expects back.
+type hookOutput struct {
+	HookSpecificOutput struct {
+		HookEventName            string `json:"hookEventName"`
+		PermissionDecision       string `json:"permissionDecision"`
+		PermissionDecisionReason string `json:"permissionDecisionReason"`
+	} `json:"hookSpecificOutput"`
+}
+
+func acsHookCmd(args []string) int {
+	fs := flag.NewFlagSet("acs-hook", flag.ContinueOnError)
+	guardianURL := fs.String("guardian", envOr("INTERPOSED_GUARDIAN", "http://127.0.0.1:8787/acs"), "guardian endpoint")
+	timeout := fs.Duration("timeout", 5*time.Second, "guardian call timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	stdin, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		stdin = nil
+	}
+	var hmacSecret []byte
+	hmacKeyID := os.Getenv("INTERPOSED_ACS_HMAC_KEY_ID")
+	if f := os.Getenv("INTERPOSED_ACS_HMAC_SECRET_FILE"); hmacKeyID != "" && f != "" {
+		var rerr error
+		hmacSecret, rerr = os.ReadFile(f)
+		if rerr != nil {
+			// The envelope goes out unsigned; a signature-requiring guardian
+			// then refuses it (fail-closed), a non-requiring one admits it as
+			// unauthenticated. Say so instead of degrading silently.
+			fmt.Fprintf(os.Stderr, "interposed acs-hook: hmac secret unreadable (%v); sending unsigned\n", rerr)
+		}
+	}
+	out, _ := runAcsHook(stdin, *guardianURL, *timeout, os.Getenv("INTERPOSED_AAUTH_TOKEN"), hmacKeyID, hmacSecret)
+	if len(out) > 0 {
+		os.Stdout.Write(out)
+	}
+	return 0
+}
+
+// runAcsHook is the whole shim as a pure-ish function: hook JSON in, decision
+// JSON out (nil when the tool is unmapped and the normal flow should decide).
+// Every failure on a mapped tool is a deny: malformed input, an unreachable
+// guardian, a transport error, an RPC error, or an unknown disposition.
+func runAcsHook(stdin []byte, guardianURL string, timeout time.Duration, bearer, hmacKeyID string, hmacSecret []byte) ([]byte, bool) {
+	var hook hookInput
+	if err := json.Unmarshal(stdin, &hook); err != nil {
+		return hookDecision("PreToolUse", "deny", "malformed hook input (fail-closed)"), true
+	}
+
+	// Observational hooks: the session's prompts and tool results flow into the
+	// guardian's audit stream. They are telemetry, not the enforcement gate, so
+	// an unreachable guardian loses audit, never the session (the PreToolUse
+	// gate and the kernel floor below it stay fail-closed). A userMessage the
+	// guardian explicitly DENIES is still honored with a block.
+	switch hook.HookEventName {
+	case "UserPromptSubmit":
+		return runObserveHook(userMessageEnvelope(hook), guardianURL, timeout, bearer, hmacKeyID, hmacSecret, true)
+	case "PostToolUse":
+		return runObserveHook(toolResultEnvelope(hook), guardianURL, timeout, bearer, hmacKeyID, hmacSecret, false)
+	}
+
+	if hook.ToolName == "" {
+		return hookDecision("PreToolUse", "deny", "malformed hook input (fail-closed)"), true
+	}
+	env, mapped := hookEnvelope(hook)
+	if !mapped {
+		return nil, false
+	}
+	res, err := postVerdict(env, guardianURL, timeout, bearer, hmacKeyID, hmacSecret)
+	if err != nil {
+		return hookDecision(hook.HookEventName, "deny", err.Error()+" (fail-closed)"), true
+	}
+	pd := mapHookDecision(res.Decision)
+	reason := res.Reasoning
+	if reason == "" {
+		reason = "decided by interposed guardian"
+	}
+	return hookDecision(hook.HookEventName, pd, reason), true
+}
+
+// runObserveHook sends one observational envelope. Best-effort: nothing to send
+// or a transport failure emits nothing (a warning goes to stderr) and leaves
+// the session alone. canBlock lets an explicit guardian deny on userMessage
+// become a block; tool results have no blocking form here.
+func runObserveHook(env *acs.Request, guardianURL string, timeout time.Duration, bearer, hmacKeyID string, hmacSecret []byte, canBlock bool) ([]byte, bool) {
+	if env == nil {
+		return nil, false
+	}
+	res, err := postVerdict(env, guardianURL, timeout, bearer, hmacKeyID, hmacSecret)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "interposed acs-hook: %s not audited: %v\n", env.Method, err)
+		return nil, false
+	}
+	if canBlock && res.Decision == acs.DecisionDeny {
+		reason := res.Reasoning
+		if reason == "" {
+			reason = "blocked by interposed guardian"
+		}
+		b, _ := json.Marshal(blockOutput{Decision: "block", Reason: reason})
+		return b, true
+	}
+	return nil, false
+}
+
+// postVerdict signs (when key material is present), posts, and decodes one
+// envelope. Any failure to obtain a verdict is an error; the caller decides
+// whether that is fail-closed (the gate) or lost telemetry (observe hooks).
+func postVerdict(env *acs.Request, guardianURL string, timeout time.Duration, bearer, hmacKeyID string, hmacSecret []byte) (*acs.Result, error) {
+	var body []byte
+	var err error
+	if hmacKeyID != "" && len(hmacSecret) > 0 {
+		body, err = acs.SignRequest(env, hmacKeyID, hmacSecret)
+	} else {
+		body, err = json.Marshal(env)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not encode ACS envelope")
+	}
+	req, err := http.NewRequest(http.MethodPost, guardianURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("bad guardian URL")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("guardian unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	var rpc acs.Response
+	if err := json.NewDecoder(resp.Body).Decode(&rpc); err != nil {
+		return nil, fmt.Errorf("unreadable guardian response")
+	}
+	if rpc.Error != nil {
+		return nil, fmt.Errorf("guardian error: %s", rpc.Error.Message)
+	}
+	if rpc.Result == nil {
+		return nil, fmt.Errorf("guardian returned no verdict")
+	}
+	return rpc.Result, nil
+}
+
+// hookEnvelope maps one Claude Code tool call onto an ACS toolCallRequest
+// envelope. The second return is false for a tool the shim does not classify:
+// the shim then emits nothing and the host's own permission flow decides.
+func hookEnvelope(h hookInput) (*acs.Request, bool) {
+	tc := acs.ToolCallRequest{Tool: acs.Tool{Name: h.ToolName}, Arguments: map[string]acs.Argument{}}
+	for k, v := range h.ToolInput {
+		tc.Arguments[k] = acs.Argument{Value: v}
+	}
+	switch h.ToolName {
+	case "Bash":
+		tc.Capability = "process.execute"
+		var cmd string
+		_ = json.Unmarshal(h.ToolInput["command"], &cmd)
+		tc.RawCommand = cmd
+	case "Write", "Edit", "NotebookEdit":
+		tc.Capability = "filesystem.write"
+	case "Read":
+		tc.Capability = "filesystem.read"
+	case "WebFetch":
+		tc.Capability = "network.egress"
+	default:
+		return nil, false
+	}
+
+	env := wrapEnvelope(acs.MethodToolCallRequest, h.SessionID, tc)
+	return env, env != nil
+}
+
+// userMessageEnvelope maps a UserPromptSubmit hook onto steps/userMessage.
+// An empty prompt has nothing to audit and maps to nothing.
+func userMessageEnvelope(h hookInput) *acs.Request {
+	if h.Prompt == "" {
+		return nil
+	}
+	text, err := json.Marshal(h.Prompt)
+	if err != nil {
+		return nil
+	}
+	return wrapEnvelope(acs.MethodUserMessage, h.SessionID, acs.UserMessagePayload{
+		Content: []acs.ContentItem{{Type: "text", Value: text}},
+	})
+}
+
+// toolResultEnvelope maps a PostToolUse hook onto steps/toolCallResult. Every
+// tool's result is observable (unlike the gate, which only speaks for tools it
+// can classify), because observation carries no risk of a pretended verdict.
+func toolResultEnvelope(h hookInput) *acs.Request {
+	if h.ToolName == "" {
+		return nil
+	}
+	tr := acs.ToolCallResult{
+		Tool:       acs.Tool{Name: h.ToolName},
+		ExitStatus: "success", // PostToolUse fires on completed calls
+		Outputs:    []acs.OutputItem{},
+	}
+	if len(h.ToolResponse) > 0 {
+		tr.Outputs = append(tr.Outputs, acs.OutputItem{Value: h.ToolResponse})
+	}
+	return wrapEnvelope(acs.MethodToolCallResult, h.SessionID, tr)
+}
+
+// wrapEnvelope puts one payload into a fresh ACS request envelope.
+func wrapEnvelope(method, session string, payload any) *acs.Request {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	if session == "" {
+		session = newUUID()
+	}
+	return &acs.Request{
+		JSONRPC: "2.0",
+		Method:  method,
+		ID:      json.RawMessage(`"1"`),
+		Params: acs.Params{
+			ACSVersion: acs.Version,
+			RequestID:  newUUID(),
+			Timestamp:  time.Now().UTC().Format(time.RFC3339),
+			Metadata:   acs.Metadata{AgentID: "claude-code", SessionID: session},
+			Payload:    raw,
+		},
+	}
+}
+
+// mapHookDecision maps an ACS disposition onto Claude Code's PreToolUse
+// permission decisions. modify and defer are not applicable to this host, so
+// per the spec's substitution rule they land on deny.
+func mapHookDecision(d acs.Decision) string {
+	switch d {
+	case acs.DecisionAllow:
+		return "allow"
+	case acs.DecisionAsk:
+		return "ask"
+	default:
+		return "deny"
+	}
+}
+
+func hookDecision(event, decision, reason string) []byte {
+	var out hookOutput
+	if event == "" {
+		event = "PreToolUse"
+	}
+	out.HookSpecificOutput.HookEventName = event
+	out.HookSpecificOutput.PermissionDecision = decision
+	out.HookSpecificOutput.PermissionDecisionReason = reason
+	b, _ := json.Marshal(out)
+	return b
+}
+
+// newUUID returns a random RFC 4122 v4 UUID string.
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
