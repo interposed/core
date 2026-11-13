@@ -36,6 +36,9 @@ func runCmd(args []string) int {
 		observe   = fs.Bool("observe", false, "OBSERVE posture: record would-denies, block nothing")
 		pid       = fs.Int("pid", 0, "attach to an already-running process tree by pid")
 		noConsent = fs.Bool("no-consent", false, "do not run a consent ceremony on an unknown binary; hold it fail-closed")
+		policyKey = fs.String("policy-key", "", "require the policy to carry a valid detached ed25519 signature (<policy>.sig) verifying against this PEM public key; refuse to start otherwise")
+		profile   = fs.String("profile", "", "select a named profile from the policy's `profiles:` map; empty uses the base policy")
+		limitsCfg = fs.String("limits-config", "", "path to a machine-level limits file applied as a resource-limit ceiling to every run; default reads "+policy.DefaultMachineLimitsPath+" if present, else machine limits are off")
 	)
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `usage:
@@ -46,6 +49,18 @@ flags:
   --observe       record-only posture (block nothing)
   --pid <pid>     attach to an existing tree instead of spawning
   --no-consent    hold unknown binaries fail-closed instead of asking the human gate
+  --policy-key <pub.pem>
+                  require a valid detached signature (<policy>.sig) against this
+                  ed25519 public key before loading; refuse to start otherwise.
+                  Provenance, not tamper-resistance (enforcer docs/SIGNING.md).
+  --profile <name>
+                  select a named profile from the policy's profiles: map (an
+                  unknown name falls back to the base policy, never to allow)
+  --limits-config <path>
+                  machine-level limits file applied as a ceiling to every run.
+                  Default: read /etc/interposed/limits.yaml if present, else
+                  machine limits are off. A policy may lower the ceiling per
+                  run but never raise it.
 
 An unknown binary (not in the allow or deny list) is routed to the human-gate
 consent ceremony; an approval lets the binary's retry run, a refusal keeps it
@@ -79,11 +94,79 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 		return 2
 	}
 
-	p, err := policy.Load(policyPath)
+	// --policy-key requires a verified signature before the policy is loaded, so
+	// the core never programs an unverified policy. Without it, the policy is a
+	// trusted local file (the open default). Signing is provenance, not
+	// tamper-resistance: a hostile root can still bypass it.
+	var (
+		p   *policy.Policy
+		err error
+	)
+	if *policyKey != "" {
+		pubPEM, rerr := os.ReadFile(*policyKey)
+		if rerr != nil {
+			fmt.Fprintf(os.Stderr, "interposed run: policy key: %v\n", rerr)
+			return 1
+		}
+		src := defaults.SignedFilePolicySource{Path: policyPath, PubPEM: pubPEM}
+		p, err = src.Load(context.Background())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed run: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "interposed: policy signature VERIFIED against %s\n", *policyKey)
+	} else {
+		p, err = policy.Load(policyPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed run: %v\n", err)
+			return 1
+		}
+	}
+
+	// Select a named profile (a sub-policy) if asked. An unknown name falls back
+	// to the base policy (never to allow); warn so a typo is not silent.
+	if *profile != "" {
+		sel := p.Profile(*profile)
+		if sel == p && p.Profiles[*profile] == nil {
+			fmt.Fprintf(os.Stderr, "interposed run: no profile %q in policy; using the base policy\n", *profile)
+		} else {
+			fmt.Fprintf(os.Stderr, "interposed: profile %q selected\n", *profile)
+		}
+		p = sel
+	}
+
+	// Machine-level limits ceiling, exactly as the enforcer's own run command:
+	// the default path is read only if present (absent = machine limits off), an
+	// explicit --limits-config must exist, and a malformed file is fail-closed.
+	machPath, required := policy.DefaultMachineLimitsPath, false
+	if *limitsCfg != "" {
+		machPath, required = *limitsCfg, true
+	}
+	machLimits, err := policy.LoadMachineLimits(machPath, required)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "interposed run: %v\n", err)
 		return 1
 	}
+	if machLimits != nil {
+		fmt.Fprintf(os.Stderr, "interposed: machine limits ceiling applied from %s\n", machPath)
+	}
+	var cfgLimits runner.Rlimits
+	var cgLimits runner.CgroupLimits
+	if eff := policy.TightenLimits(machLimits, p.Limits); eff != nil {
+		cfgLimits = runner.Rlimits{
+			CPUSeconds:    eff.CPUSeconds,
+			MemoryBytes:   eff.MemoryBytes,
+			FileSizeBytes: eff.FileSizeBytes,
+			OpenFiles:     eff.OpenFiles,
+			Processes:     eff.Processes,
+		}
+		cgLimits = runner.CgroupLimits{
+			MemoryMaxBytes: eff.MemoryMaxBytes,
+			PidsMax:        eff.PidsMax,
+			CPUPercent:     eff.CPUPercent,
+		}
+	}
+
 	me, err := compile.Compile(p, compile.StatResolver)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "interposed run: compile policy: %v\n", err)
@@ -156,6 +239,8 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 		Sink:    defaults.NewOCSFSink(os.Stdout),
 		Status:  os.Stderr,
 		Resolve: compile.StatResolver,
+		Limits:  cfgLimits,
+		Cgroup:  cgLimits,
 	}
 	// The core combo's consent: route an unknown binary to the human-gate ceremony.
 	// coregate's zero value (nil approver) is fail-closed, which is exactly what
