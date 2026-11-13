@@ -14,8 +14,13 @@ package main
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
@@ -36,6 +41,7 @@ import (
 func guardianCmd(args []string) int {
 	fs := flag.NewFlagSet("guardian", flag.ContinueOnError)
 	policyPath := fs.String("policy", "", "path to a policy YAML file (required)")
+	policyPubkey := fs.String("policy-pubkey", "", "require the policy to carry a valid detached ed25519 signature (<policy>.sig) verifying against this PEM public key; refuse to start otherwise")
 	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
 	askTimeout := fs.Duration("ask-timeout", guardian.DefaultAskTimeout, "cap on one consent ceremony")
 	askPassthrough := fs.Bool("ask-passthrough", false, "return ACS \"ask\" instead of resolving consent on the local gate")
@@ -44,6 +50,8 @@ func guardianCmd(args []string) int {
 	aauthJWKS := fs.String("aauth-jwks", "", "path to the trusted issuer's JWKS file")
 	hmacKeyID := fs.String("hmac-key-id", "", "key_id for envelope HMAC verification (with --hmac-secret-file)")
 	hmacSecretFile := fs.String("hmac-secret-file", "", "file holding the shared secret for envelope HMAC verification")
+	sigKeyID := fs.String("sig-pubkey-id", "", "key_id for asymmetric envelope verification (with --sig-pubkey-file)")
+	sigPubFile := fs.String("sig-pubkey-file", "", "PEM PKIX public key (P-256 ECDSA or RSA) for ACS-Crypto envelope verification")
 	requireSig := fs.Bool("require-signature", false, "refuse any envelope without a valid signature")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -79,7 +87,25 @@ func guardianCmd(args []string) int {
 		identityNote = "aauth (issuer " + *aauthIssuer + ", pinned JWKS)"
 	}
 
-	comp := interposed.Assemble(*policyPath, enforcer.NewNoop(), id, coregate.Gate{})
+	// The guardian's policy is pinned at startup: a live rewrite of the file
+	// never changes verdicts (it is detected and warned about instead), and with
+	// --policy-pubkey the pinned policy must carry a valid detached signature.
+	var pubPEM []byte
+	policyNote := "pinned at startup (unsigned local file)"
+	if *policyPubkey != "" {
+		var err error
+		if pubPEM, err = os.ReadFile(*policyPubkey); err != nil {
+			fmt.Fprintf(os.Stderr, "interposed guardian: policy pubkey: %v\n", err)
+			return 1
+		}
+		policyNote = "pinned at startup, signature VERIFIED against " + *policyPubkey
+	}
+	src, err := interposed.PinPolicy(*policyPath, pubPEM, os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "interposed guardian: %v\n", err)
+		return 1
+	}
+	comp := interposed.AssembleWith(src, enforcer.NewNoop(), id, coregate.Gate{})
 	if err := comp.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "interposed guardian: %v\n", err)
 		return 1
@@ -89,6 +115,10 @@ func guardianCmd(args []string) int {
 	g := acs.New(dec)
 	g.RequireSignature = *requireSig
 	sigNote := "off (transport only)"
+	if (*hmacKeyID == "") != (*hmacSecretFile == "") {
+		fmt.Fprintln(os.Stderr, "interposed guardian: --hmac-key-id and --hmac-secret-file must be set together")
+		return 2
+	}
 	if *hmacKeyID != "" && *hmacSecretFile != "" {
 		secret, err := os.ReadFile(*hmacSecretFile)
 		if err != nil {
@@ -97,14 +127,37 @@ func guardianCmd(args []string) int {
 		}
 		g.HMACKeys = acs.HMACKeys{*hmacKeyID: secret}
 		sigNote = "HMAC-SHA256 (key_id " + *hmacKeyID + ")"
-		if *requireSig {
-			sigNote += ", required"
-		}
-	} else if *requireSig {
-		// Required but no key configured: everything will be refused. Say so
-		// plainly rather than serving a guardian that denies all.
-		fmt.Fprintln(os.Stderr, "interposed guardian: --require-signature needs --hmac-key-id and --hmac-secret-file")
+	}
+	if (*sigKeyID == "") != (*sigPubFile == "") {
+		fmt.Fprintln(os.Stderr, "interposed guardian: --sig-pubkey-id and --sig-pubkey-file must be set together")
 		return 2
+	}
+	if *sigKeyID != "" {
+		pemBytes, err := os.ReadFile(*sigPubFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed guardian: read sig pubkey: %v\n", err)
+			return 1
+		}
+		pub, err := loadSigPublicKey(pemBytes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "interposed guardian: %v\n", err)
+			return 1
+		}
+		g.PublicKeys = acs.VerificationKeys{*sigKeyID: pub}
+		if sigNote == "off (transport only)" {
+			sigNote = "asymmetric (key_id " + *sigKeyID + ")"
+		} else {
+			sigNote += " + asymmetric (key_id " + *sigKeyID + ")"
+		}
+	}
+	if *requireSig {
+		if g.HMACKeys == nil && g.PublicKeys == nil {
+			// Required but no key configured: everything would be refused. Say
+			// so plainly rather than serving a guardian that denies all.
+			fmt.Fprintln(os.Stderr, "interposed guardian: --require-signature needs a verification key (--hmac-* or --sig-pubkey-*)")
+			return 2
+		}
+		sigNote += ", required"
 	}
 
 	mux := http.NewServeMux()
@@ -113,6 +166,7 @@ func guardianCmd(args []string) int {
 	// stay machine-parseable (run-4 hardening note).
 	fmt.Fprintf(os.Stderr, "interposed guardian listening at http://%s/acs\n", *addr)
 	fmt.Fprintln(os.Stderr, "failure posture: deny (fail-closed, always)")
+	fmt.Fprintln(os.Stderr, "policy: "+policyNote)
 	fmt.Fprintln(os.Stderr, "identity: "+identityNote)
 	fmt.Fprintln(os.Stderr, "envelope signatures: "+sigNote)
 
@@ -412,4 +466,23 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// loadSigPublicKey parses a PEM PKIX public key of a type the ACS algorithm
+// enum covers: *ecdsa.PublicKey (ECDSA-P256) or *rsa.PublicKey
+// (RSA-PSS-SHA256).
+func loadSigPublicKey(pemBytes []byte) (crypto.PublicKey, error) {
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		return nil, fmt.Errorf("sig pubkey: no PEM block found")
+	}
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("sig pubkey: %w", err)
+	}
+	switch pub.(type) {
+	case *ecdsa.PublicKey, *rsa.PublicKey:
+		return pub, nil
+	}
+	return nil, fmt.Errorf("sig pubkey: no ACS signature algorithm for a %T key", pub)
 }

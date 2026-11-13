@@ -21,9 +21,16 @@ import (
 // approver). Both the identity and consent seams are fail-closed in their zero
 // value, so a half-configured daemon denies rather than fabricates trust.
 func Assemble(policyPath string, e enforcer.Enforcer, id seam.IdentityResolver, gate seam.ApprovalGate) *compose.Composition {
+	return AssembleWith(defaults.FilePolicySource{Path: policyPath}, e, id, gate)
+}
+
+// AssembleWith is Assemble over an explicit policy source, for callers that
+// need different load semantics: the guardian pins its policy at startup
+// (PinPolicy), the platform brings a signed roster.
+func AssembleWith(src seam.PolicySource, e enforcer.Enforcer, id seam.IdentityResolver, gate seam.ApprovalGate) *compose.Composition {
 	return compose.Core(
 		e,
-		defaults.FilePolicySource{Path: policyPath},
+		src,
 		defaults.NewOCSFSink(nil),
 		id,
 		gate,
@@ -54,6 +61,8 @@ func Seams(c *compose.Composition) map[string]string {
 			return "fail-closed (no consent)"
 		case defaults.FilePolicySource:
 			return "file policy source"
+		case *PinnedPolicySource:
+			return "pinned policy (loaded once at startup)"
 		case *defaults.OCSFSink:
 			return "OCSF audit sink"
 		}
