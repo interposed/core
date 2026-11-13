@@ -20,11 +20,11 @@ import (
 	"github.com/interposed/human-gate/humangate"
 )
 
-// runCmd implements `interposed run`: the composed trio enforcing. It loads a
+// runCmd implements `interposed run`: the composed core enforcing. It loads a
 // policy, attaches core's BPF-LSM floor, watches a process tree, and streams
 // audit -- exactly as the open core does -- but resolves an unknown
 // (quarantined) binary through the HUMAN-GATE consent ceremony rather than the
-// core's basic y/n. That is the one difference that makes this the trio: the
+// core's basic y/n. That is the one difference that makes this the core combo: the
 // same seam, a richer gate. (Identity -- aauth -- is composed and inspectable
 // via `interposed status`; threading a verified principal onto the kernel event
 // path is the next step and is deliberately not done here yet.)
@@ -39,8 +39,8 @@ func runCmd(args []string) int {
 	)
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `usage:
-  interposed run [flags] <policy.yaml> -- <command> [args...]   enforce (trio) on a command and its descendants
-  interposed run [flags] --pid <pid> <policy.yaml>              enforce (trio) on an existing process tree
+  interposed run [flags] <policy.yaml> -- <command> [args...]   enforce (core) on a command and its descendants
+  interposed run [flags] --pid <pid> <policy.yaml>              enforce (core) on an existing process tree
 
 flags:
   --observe       record-only posture (block nothing)
@@ -157,7 +157,7 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 		Status:  os.Stderr,
 		Resolve: compile.StatResolver,
 	}
-	// The trio's consent: route an unknown binary to the human-gate ceremony.
+	// The core combo's consent: route an unknown binary to the human-gate ceremony.
 	// coregate's zero value (nil approver) is fail-closed, which is exactly what
 	// --no-consent asks for.
 	if !obs && !*noConsent {
@@ -174,7 +174,7 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 	case *noConsent:
 		consent = "fail-closed (no consent)"
 	}
-	fmt.Fprintf(os.Stderr, "interposed: trio -- core enforcer + aauth identity + %s\n", consent)
+	fmt.Fprintf(os.Stderr, "interposed: core -- enforcer + aauth identity + %s\n", consent)
 	fmt.Fprintf(os.Stderr, "interposed: policy %q loaded (%d allowed + %d denied inodes, %s)\n",
 		p.Name, countBit(me.Verdicts, compile.AllowExec), len(deny), postureWord(obs))
 

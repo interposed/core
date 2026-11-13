@@ -13,7 +13,7 @@ import (
 	"github.com/interposed/interposed/adapters"
 )
 
-// Assemble wires the full trio: the enforcer, a file policy source, an OCSF
+// Assemble wires the full core combo: the enforcer, a file policy source, an OCSF
 // audit sink, an identity resolver, and an approval gate. The caller supplies
 // the enforcer (the kernel enforcer on Linux, or a no-op elsewhere / for
 // tests), the identity resolver (the real aauth resolver, configured with its
@@ -21,7 +21,7 @@ import (
 // approver). Both the identity and consent seams are fail-closed in their zero
 // value, so a half-configured daemon denies rather than fabricates trust.
 func Assemble(policyPath string, e enforcer.Enforcer, id seam.IdentityResolver, gate seam.ApprovalGate) *compose.Composition {
-	return compose.Trio(
+	return compose.Core(
 		e,
 		defaults.FilePolicySource{Path: policyPath},
 		defaults.NewOCSFSink(nil),
@@ -30,7 +30,7 @@ func Assemble(policyPath string, e enforcer.Enforcer, id seam.IdentityResolver, 
 	)
 }
 
-// AssembleDefault wires the trio for inspection and tests on any platform: the
+// AssembleDefault wires the core combo for inspection and tests on any platform: the
 // no-op enforcer, the real aauth resolver with no trust anchor (so it resolves
 // every actor to an honest unverified principal), and the coregate consent gate
 // with no approver (so every "ask" is fail-closed denied). It composes the real
@@ -60,7 +60,7 @@ func Seams(c *compose.Composition) map[string]string {
 		return "default"
 	}
 	return map[string]string{
-		"tier":     string(c.Tier()),
+		"state":    string(c.State()),
 		"policy":   name(c.Policy),
 		"audit":    name(c.Audit),
 		"identity": name(c.Identity),
