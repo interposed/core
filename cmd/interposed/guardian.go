@@ -33,9 +33,9 @@ import (
 	acs "github.com/interposed/acs-go/pkg/acs"
 	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/human-gate/coregate"
-	interposed "github.com/interposed/interposed"
-	"github.com/interposed/interposed/adapters"
-	"github.com/interposed/interposed/guardian"
+	interposed "github.com/interposed/core"
+	"github.com/interposed/core/adapters"
+	"github.com/interposed/core/guardian"
 )
 
 // guardianCmd serves the ACS guardian on a local address.

@@ -1,4 +1,4 @@
-module github.com/interposed/interposed
+module github.com/interposed/core
 
 go 1.27.4
 

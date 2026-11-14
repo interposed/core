@@ -23,7 +23,7 @@ scope only the genuine gaps.
 
 On-disk reality after the rename: engine at `/sec/engine` (module
 `github.com/interposed/engine`, renamed 2026-11-14), combo at `/sec/core` (module
-`github.com/interposed/interposed`, branded "core"), which now imports the engine.
+`github.com/interposed/core`, branded "core"), which now imports the engine.
 
 ## Headline
 

@@ -10,7 +10,7 @@ import (
 	"github.com/interposed/engine/seam"
 	"github.com/interposed/engine/seam/defaults"
 	"github.com/interposed/human-gate/coregate"
-	"github.com/interposed/interposed/adapters"
+	"github.com/interposed/core/adapters"
 )
 
 // Assemble wires the full core combo: the enforcer, a file policy source, an OCSF

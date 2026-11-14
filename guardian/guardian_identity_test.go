@@ -13,7 +13,7 @@ import (
 	"github.com/interposed/engine/compose"
 	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/engine/seam/defaults"
-	"github.com/interposed/interposed/adapters"
+	"github.com/interposed/core/adapters"
 )
 
 const (

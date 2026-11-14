@@ -15,7 +15,7 @@ import (
 	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/engine/policy"
 	"github.com/interposed/engine/seam/defaults"
-	"github.com/interposed/interposed/guardian"
+	"github.com/interposed/core/guardian"
 )
 
 // testGuardianServer serves a real acs-go guardian over a real core-backed

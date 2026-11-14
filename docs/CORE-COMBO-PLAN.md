@@ -36,7 +36,7 @@ already performed the directory rename:
 - `/sec/engine` = the engine (Track A), module `github.com/interposed/engine`
   (renamed from `enforcer`/`interposed/core` 2026-11-14; D5 resolved - the lib
   enforces, guards, and observes, so it is not named after one posture).
-- `/sec/core` = the combo (Track B), module `github.com/interposed/interposed`, package
+- `/sec/core` = the combo (Track B), module `github.com/interposed/core`, package
   `interposed`, branded "core". Its `stack.go` already composes `compose.Core(enforcer,
   file policy, OCSF sink, aauth identity, human gate)`. The combo **imports** the engine
   (`replace github.com/interposed/engine => ../engine`).
@@ -311,7 +311,7 @@ enforcement - the whole combo, and the one thing no cooperative-only standard ca
 ## 10. Open decisions for the owner
 
 - **D1. Naming. RESOLVED 2026-11-13, amended 2026-11-14.** Combo = "core" (`/sec/core`,
-  module `github.com/interposed/interposed`), engine = "engine" (`/sec/engine`, module
+  module `github.com/interposed/core`), engine = "engine" (`/sec/engine`, module
   `github.com/interposed/engine`; was "enforcer", renamed so the lib is not named after
   one posture now that guard exists). Dirs renamed; combo imports the engine.
 - **D2. acs-go location. RESOLVED 2026-11-13.** Own repo at `/sec/acs-go`, module
@@ -327,5 +327,6 @@ enforcement - the whole combo, and the one thing no cooperative-only standard ca
   author already reached out, so this is a live relationship decision, not just technical.
 - **D5. Engine module path.** RESOLVED 2026-11-14: repo, dir, and module are all
   `engine` (`github.com/interposed/engine`); the mechanical sweep landed across the
-  engine, the combo, and human-gate's coregate. The combo keeps its own module path
-  `github.com/interposed/interposed` as-is.
+  engine, the combo, and human-gate's coregate. The combo's module then took the
+  vacated name: `github.com/interposed/interposed` -> `github.com/interposed/core`,
+  matching its repo (`interposed/core`).

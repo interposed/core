@@ -21,7 +21,7 @@ import (
 	"sort"
 
 	"github.com/interposed/engine/runner"
-	interposed "github.com/interposed/interposed"
+	interposed "github.com/interposed/core"
 )
 
 // Version is set at build time with -ldflags "-X main.Version=...".
