@@ -75,18 +75,30 @@ interposed composition:
   `--sig-pubkey-id`/`--sig-pubkey-file`, the asymmetric ACS-Crypto algorithms
   acs-go implements (ECDSA-P256, RSA-PSS-SHA256, and the ML-DSA parameter
   sets). Under a guard-posture policy the guardian never answers `ask`: a
-  would-be hold is a plain deny.
+  would-be hold is a plain deny. `--defer-holds` answers a hold with the ACS
+  `defer` disposition instead of a blocking ceremony (resolution
+  human_approval within the ask window, deny on timeout) for hosts that
+  cannot block while an approval lands out-of-band. `--trace-ocsf` streams
+  the normative ACS-Trace OCSF events (step classes and Detection Finding
+  decisions, via acs-go's mapping tables) beside the engine audit. The AgBOM
+  hooks (`agbom/snapshot`, `agbom/changed`) are schema-validated by the wire
+  and recorded in the same audit stream - component counts and types, never
+  definitions; gating the component graph awaits a component policy
+  vocabulary, like the memory-store hooks.
 
 What is **not** here yet (deliberately): gating (rather than auditing) the
 memory and message hooks (needs a policy vocabulary for memory stores first),
 `protocols/MCP` and the A2A hooks (no published ACS payload schema in v0.1.0),
 a decision core that *produces* `modify` and `defer` verdicts (the wire
 renders both per the published schemas; this decider speaks
-allow/deny/ask), the two SLH-DSA ACS-Crypto algorithms (no FIPS 205 in the
-Go standard library yet; ML-DSA and the hybrids are implemented in acs-go
-and verified here), the Trace / Inspect / Provenance
-conformance profiles, threading a verified principal onto the kernel event
-path, and the escalation / authority / routing plane. See
+allow/deny/ask, plus the defer `--defer-holds` produces), the two SLH-DSA
+ACS-Crypto algorithms (no FIPS 205 in the Go standard library yet; ML-DSA and
+the hybrids are implemented in acs-go and verified here), the Inspect
+serializations and component-graph gating (the AgBOM wire and audit are in;
+CycloneDX/SPDX rendering and a component policy vocabulary are not), the
+ACS-Provenance payload variants, the newly published lifecycle hooks (session,
+turn, compact, subagent, skill), threading a verified principal onto the
+kernel event path, and the escalation / authority / routing plane. See
 [`WIRING.md`](WIRING.md) and [`docs/CORE-COMBO-PLAN.md`](docs/CORE-COMBO-PLAN.md).
 
 ## CLI
