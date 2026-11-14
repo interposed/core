@@ -107,3 +107,42 @@ func TestEmptyPromptMapsToNothing(t *testing.T) {
 		t.Fatalf("empty prompt produced output %q", out)
 	}
 }
+
+// TestSessionLifecycleHooksFlowAsObservations pins the shim's new session
+// mapping: SessionStart and SessionEnd reach the guardian as their ACS steps,
+// silently, and the host's end reasons map conservatively onto the ACS enum
+// (clear is a cancellation, not a completion).
+func TestSessionLifecycleHooksFlowAsObservations(t *testing.T) {
+	cg := &captureGuardian{decision: acs.DecisionAllow}
+	ts := httptest.NewServer(cg)
+	defer ts.Close()
+
+	start, _ := json.Marshal(map[string]any{"session_id": "s1", "hook_event_name": "SessionStart"})
+	if out, mapped := runAcsHook(start, ts.URL, 5*time.Second, "", "", nil); mapped || out != nil {
+		t.Fatalf("SessionStart produced output %q; observation must be silent", out)
+	}
+	end, _ := json.Marshal(map[string]any{"session_id": "s1", "hook_event_name": "SessionEnd", "reason": "clear"})
+	if out, mapped := runAcsHook(end, ts.URL, 5*time.Second, "", "", nil); mapped || out != nil {
+		t.Fatalf("SessionEnd produced output %q; observation must be silent", out)
+	}
+	if len(cg.methods) != 2 || cg.methods[0] != acs.MethodSessionStart || cg.methods[1] != acs.MethodSessionEnd {
+		t.Fatalf("guardian saw %v, want sessionStart then sessionEnd", cg.methods)
+	}
+}
+
+// TestSessionEndReasonMapsConservatively pins the reason table itself.
+func TestSessionEndReasonMapsConservatively(t *testing.T) {
+	for host, want := range map[string]string{
+		"clear": "cancelled", "logout": "cancelled",
+		"prompt_input_exit": "abandoned", "other": "completed", "": "completed",
+	} {
+		env := sessionEndEnvelope(hookInput{SessionID: "s", Reason: host})
+		var p acs.SessionEndPayload
+		if err := json.Unmarshal(env.Params.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Reason != want {
+			t.Errorf("host reason %q -> %q, want %q", host, p.Reason, want)
+		}
+	}
+}

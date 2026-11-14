@@ -210,6 +210,7 @@ type hookInput struct {
 	ToolInput     map[string]json.RawMessage `json:"tool_input"`
 	ToolResponse  json.RawMessage            `json:"tool_response"` // PostToolUse
 	Prompt        string                     `json:"prompt"`        // UserPromptSubmit
+	Reason        string                     `json:"reason"`        // SessionEnd
 }
 
 // blockOutput is the top-level blocking decision UserPromptSubmit hooks use.
@@ -277,7 +278,16 @@ func runAcsHook(stdin []byte, guardianURL string, timeout time.Duration, bearer,
 		return runObserveHook(userMessageEnvelope(hook), guardianURL, timeout, bearer, hmacKeyID, hmacSecret, true)
 	case "PostToolUse":
 		return runObserveHook(toolResultEnvelope(hook), guardianURL, timeout, bearer, hmacKeyID, hmacSecret, false)
+	case "SessionStart":
+		return runObserveHook(wrapEnvelope(acs.MethodSessionStart, hook.SessionID, acs.SessionStartPayload{}),
+			guardianURL, timeout, bearer, hmacKeyID, hmacSecret, false)
+	case "SessionEnd":
+		return runObserveHook(sessionEndEnvelope(hook), guardianURL, timeout, bearer, hmacKeyID, hmacSecret, false)
 	}
+	// Claude Code's PreCompact hook is deliberately NOT mapped onto
+	// steps/preCompact: the ACS payload requires the step_ids being folded,
+	// which the host does not provide, and fabricating them would poison the
+	// provenance lineage the hook exists to protect.
 
 	if hook.ToolName == "" {
 		return hookDecision("PreToolUse", "deny", "malformed hook input (fail-closed)"), true
@@ -422,6 +432,22 @@ func toolResultEnvelope(h hookInput) *acs.Request {
 		tr.Outputs = append(tr.Outputs, acs.OutputItem{Value: h.ToolResponse})
 	}
 	return wrapEnvelope(acs.MethodToolCallResult, h.SessionID, tr)
+}
+
+// sessionEndEnvelope maps a Claude Code SessionEnd hook onto steps/sessionEnd.
+// The host's reasons (clear, logout, prompt_input_exit, other) map onto the
+// ACS enum conservatively: an explicit clear or logout is a cancellation, an
+// abandoned prompt is abandoned, and everything else - including a normal
+// exit - is completed.
+func sessionEndEnvelope(h hookInput) *acs.Request {
+	reason := "completed"
+	switch h.Reason {
+	case "clear", "logout":
+		reason = "cancelled"
+	case "prompt_input_exit":
+		reason = "abandoned"
+	}
+	return wrapEnvelope(acs.MethodSessionEnd, h.SessionID, acs.SessionEndPayload{Reason: reason})
 }
 
 // wrapEnvelope puts one payload into a fresh ACS request envelope.
