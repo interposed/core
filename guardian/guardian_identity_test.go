@@ -10,10 +10,10 @@ import (
 	aauth "github.com/aauth-dev/aauth-go"
 	"github.com/golang-jwt/jwt/v5"
 	acs "github.com/interposed/acs-go/pkg/acs"
+	"github.com/interposed/core/adapters"
 	"github.com/interposed/engine/compose"
 	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/engine/seam/defaults"
-	"github.com/interposed/core/adapters"
 )
 
 const (

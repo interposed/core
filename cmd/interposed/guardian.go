@@ -31,11 +31,11 @@ import (
 
 	aauth "github.com/aauth-dev/aauth-go"
 	acs "github.com/interposed/acs-go/pkg/acs"
-	"github.com/interposed/engine/enforcer"
-	"github.com/interposed/human-gate/coregate"
 	interposed "github.com/interposed/core"
 	"github.com/interposed/core/adapters"
 	"github.com/interposed/core/guardian"
+	"github.com/interposed/engine/enforcer"
+	"github.com/interposed/human-gate/coregate"
 )
 
 // guardianCmd serves the ACS guardian on a local address.

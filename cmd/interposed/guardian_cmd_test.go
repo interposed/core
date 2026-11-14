@@ -11,11 +11,11 @@ import (
 	"time"
 
 	acs "github.com/interposed/acs-go/pkg/acs"
+	"github.com/interposed/core/guardian"
 	"github.com/interposed/engine/compose"
 	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/engine/policy"
 	"github.com/interposed/engine/seam/defaults"
-	"github.com/interposed/core/guardian"
 )
 
 // testGuardianServer serves a real acs-go guardian over a real core-backed
