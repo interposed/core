@@ -46,6 +46,8 @@ func guardianCmd(args []string) int {
 	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
 	askTimeout := fs.Duration("ask-timeout", guardian.DefaultAskTimeout, "cap on one consent ceremony")
 	askPassthrough := fs.Bool("ask-passthrough", false, "return ACS \"ask\" instead of resolving consent on the local gate")
+	deferHolds := fs.Bool("defer-holds", false, "return ACS \"defer\" for a quarantined action (resolution human_approval, timeout decision deny) instead of holding the connection for a ceremony; for non-blocking hosts with an out-of-band approval plane")
+	traceOCSF := fs.String("trace-ocsf", "", "write the ACS-Trace OCSF stream (normative step + decision events, one JSON line each) to this file; \"-\" means stdout")
 	resource := fs.String("resource", "", "aauth resource identifier this guardian represents (token audience)")
 	aauthIssuer := fs.String("aauth-issuer", "", "trusted aauth issuer (with --aauth-jwks)")
 	aauthJWKS := fs.String("aauth-jwks", "", "path to the trusted issuer's JWKS file")
@@ -111,10 +113,28 @@ func guardianCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "interposed guardian: %v\n", err)
 		return 1
 	}
-	dec := &guardian.Decider{Comp: comp, AskTimeout: *askTimeout, AskPassthrough: *askPassthrough}
+	if *askPassthrough && *deferHolds {
+		fmt.Fprintln(os.Stderr, "interposed guardian: --ask-passthrough and --defer-holds are two different answers to the same hold; pick one")
+		return 2
+	}
+	dec := &guardian.Decider{Comp: comp, AskTimeout: *askTimeout, AskPassthrough: *askPassthrough, DeferHolds: *deferHolds}
 
 	g := acs.New(dec)
 	g.RequireSignature = *requireSig
+	if *traceOCSF != "" {
+		if *traceOCSF == "-" {
+			g.Trace = os.Stdout
+		} else {
+			f, err := os.OpenFile(*traceOCSF, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "interposed guardian: trace-ocsf: %v\n", err)
+				return 1
+			}
+			defer f.Close()
+			g.Trace = f
+		}
+		g.Profiles = append(g.Profiles, "ACS-Trace")
+	}
 	sigNote := "off (transport only)"
 	if (*hmacKeyID == "") != (*hmacSecretFile == "") {
 		fmt.Fprintln(os.Stderr, "interposed guardian: --hmac-key-id and --hmac-secret-file must be set together")
