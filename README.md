@@ -61,10 +61,16 @@ interposed composition:
   (agent trigger, user message, agent response, memory store and retrieval,
   knowledge retrieval, tool results) land in the same OCSF audit stream with
   the same resolved-principal attribution, carrying step metadata rather than
-  message content. **`interposed acs-hook`** is the Claude Code shim:
-  PreToolUse is the fail-closed gate, and UserPromptSubmit / PostToolUse flow
-  as observational hooks (telemetry loss never blocks the session; an explicit
-  guardian deny on a prompt does). The two-layer story is proven on both kernels:
+  message content. The lifecycle hooks (session, turn, compact, subagent,
+  skill) are audited the same way - outcomes, digests, cascade depths and
+  chain hashes, never a summary's text or a skill's body.
+  **`interposed acs-hook`** is the Claude Code shim:
+  PreToolUse is the fail-closed gate; UserPromptSubmit / PostToolUse and now
+  SessionStart / SessionEnd flow as observational hooks (telemetry loss never
+  blocks the session; an explicit guardian deny on a prompt does; the host's
+  end reasons map conservatively onto the ACS enum). PreCompact is
+  deliberately unmapped: the ACS payload requires the folded step ids, which
+  the host does not provide, and fabricating them would poison the lineage. The two-layer story is proven on both kernels:
   the hook denies a destructive command at the guardian, and with the hook
   skipped entirely, the kernel floor blocks the damage under the same policy
   file (`rm: cannot remove ... Operation not permitted`).
@@ -96,8 +102,7 @@ ACS-Crypto algorithms (no FIPS 205 in the Go standard library yet; ML-DSA and
 the hybrids are implemented in acs-go and verified here), the Inspect
 serializations and component-graph gating (the AgBOM wire and audit are in;
 CycloneDX/SPDX rendering and a component policy vocabulary are not), the
-ACS-Provenance payload variants, the newly published lifecycle hooks (session,
-turn, compact, subagent, skill), threading a verified principal onto the
+ACS-Provenance payload variants, threading a verified principal onto the
 kernel event path, and the escalation / authority / routing plane. See
 [`WIRING.md`](WIRING.md) and [`docs/CORE-COMBO-PLAN.md`](docs/CORE-COMBO-PLAN.md).
 
