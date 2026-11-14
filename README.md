@@ -90,7 +90,13 @@ interposed composition:
   hooks (`agbom/snapshot`, `agbom/changed`) are schema-validated by the wire
   and recorded in the same audit stream - component counts and types, never
   definitions; gating the component graph awaits a component policy
-  vocabulary, like the memory-store hooks.
+  vocabulary, like the memory-store hooks. MCP and A2A traffic normalizes
+  onto the same decision core: an MCP tools/call is decided exactly like a
+  generic tool call, every other MCP surface (resources/read, prompts/get,
+  notifications - no policy vocabulary yet) rides the hold path (consent
+  under enforce, silent deny under guard, defer under defer-holds), and an
+  A2A message is gated as network reach - the counterpart agent's URL
+  through the same egress rules the kernel floor enforces.
 
 What is **not** here yet (deliberately): gating (rather than auditing) the
 memory and message hooks (needs a policy vocabulary for memory stores first),
@@ -99,11 +105,11 @@ a decision core that *produces* `modify` and `defer` verdicts (the wire
 renders both per the published schemas; this decider speaks
 allow/deny/ask, plus the defer `--defer-holds` produces), the two SLH-DSA
 ACS-Crypto algorithms (no FIPS 205 in the Go standard library yet; ML-DSA and
-the hybrids are implemented in acs-go and verified here), the Inspect
-serializations and component-graph gating (the AgBOM wire and audit are in;
-CycloneDX/SPDX rendering and a component policy vocabulary are not), the
-ACS-Provenance payload variants, threading a verified principal onto the
-kernel event path, and the escalation / authority / routing plane. See
+the hybrids are implemented in acs-go and verified here), component-graph
+gating and MCP-surface vocabulary (the wires are in and held fail-closed; the
+policy vocabulary for components and MCP resources is an owner decision, like
+the memory-store hooks), threading a verified principal onto the kernel event
+path, and the escalation / authority / routing plane. See
 [`WIRING.md`](WIRING.md) and [`docs/CORE-COMBO-PLAN.md`](docs/CORE-COMBO-PLAN.md).
 
 ## CLI
