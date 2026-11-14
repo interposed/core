@@ -56,6 +56,18 @@ type Decider struct {
 	// false: the gate (hardware consent in the composed stack) is the approver.
 	AskPassthrough bool
 
+	// DeferHolds, when true, answers a quarantined action with the ACS
+	// "defer" disposition instead of holding the connection open for a
+	// ceremony: defer_details names human_approval as the resolution method,
+	// AskTimeout as the window, and deny as the timeout decision, per the
+	// published defer-details schema. For a host that cannot block (a batch
+	// shim, a queue) while an approval lands out-of-band (a preauth grant, an
+	// operator approval) and the retry succeeds. Takes precedence over
+	// AskPassthrough; the CLI refuses both together to keep the deployment's
+	// story unambiguous. Under a guard-posture policy neither fires: guard
+	// hardens the hold to a deny before any resolution path is consulted.
+	DeferHolds bool
+
 	// Lookup resolves a bare command name against PATH. Nil means exec.LookPath.
 	// Swappable so tests decide the world they run in.
 	Lookup func(string) (string, error)
@@ -125,6 +137,25 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 		}, nil
 
 	default: // policy.Quarantine: not in allow or deny, held fail-closed.
+		if d.DeferHolds {
+			timeout := d.AskTimeout
+			if timeout <= 0 {
+				timeout = DefaultAskTimeout
+			}
+			d.audit(ctx, env, tc, cl, pr, enforcer.DispQuarantine, false)
+			return acs.Verdict{
+				Decision:    acs.DecisionDefer,
+				Reasoning:   "held for out-of-band approval: " + cl.rule,
+				ReasonCodes: []string{"quarantined", "deferred"},
+				PolicyRefs:  refs(pol, cl.rule),
+				DeferDetails: &acs.DeferDetails{
+					Reason:              "pending_dependency",
+					ResolutionMethod:    "human_approval",
+					ResolutionTimeoutMS: int(timeout.Milliseconds()),
+					TimeoutDecision:     acs.DecisionDeny,
+				},
+			}, nil
+		}
 		if d.AskPassthrough {
 			d.audit(ctx, env, tc, cl, pr, enforcer.DispQuarantine, false)
 			return acs.Verdict{
