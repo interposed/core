@@ -165,3 +165,21 @@ func TestObservationalContentIsTruncatedBeforeEnveloping(t *testing.T) {
 		t.Error("truncation must be marked in the payload, never silent")
 	}
 }
+
+// TestPromptTruncationHoldsOnMarshaledSize pins the run-6 re-fix: a prompt of
+// control characters - whose JSON escaping expands 6x - still yields an
+// envelope under the guardian's cap, so the observation cannot be pushed out
+// of the audit stream by escape expansion.
+func TestPromptTruncationHoldsOnMarshaledSize(t *testing.T) {
+	env := userMessageEnvelope(hookInput{SessionID: "s", Prompt: strings.Repeat("\x01", 256<<10)})
+	if env == nil {
+		t.Fatal("envelope not built")
+	}
+	b, _ := json.Marshal(env)
+	if len(b) > 1<<20 {
+		t.Fatalf("control-character prompt envelope is %d bytes; must stay under the 1 MiB cap", len(b))
+	}
+	if !strings.Contains(string(b), "truncated by acs-hook") {
+		t.Error("truncation must be marked")
+	}
+}

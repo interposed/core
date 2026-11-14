@@ -452,7 +452,10 @@ func truncateObserved(v []byte) json.RawMessage {
 	}
 	marked, err := json.Marshal(fmt.Sprintf("[truncated by acs-hook: %d bytes, first %d shown] %.512s",
 		len(v), maxObservedContent, v))
-	if err != nil {
+	if err != nil || len(marked) > maxObservedContent {
+		// A 512-byte prefix of control characters can itself expand past any
+		// fixed bound only if the cap were tiny; guard anyway so the marker
+		// path can never exceed what it exists to bound.
 		return json.RawMessage(`"[truncated by acs-hook]"`)
 	}
 	return marked
@@ -469,6 +472,18 @@ func userMessageEnvelope(h hookInput) *acs.Request {
 	text, err := json.Marshal(prompt)
 	if err != nil {
 		return nil
+	}
+	// The cap must hold on the MARSHALED bytes: JSON escaping expands
+	// control characters up to 6x, so a raw-length cap alone let a padded
+	// prompt exceed the guardian's envelope limit and drop the observation
+	// (run-6 finding core/cmd/acs-hook:usermessage-prebyte-cap-misses-json-
+	// escape-expansion). Re-truncate on the marshaled size; the 512-byte
+	// prefix re-marshals to at most a few KiB.
+	if len(text) > maxObservedContent {
+		prompt = fmt.Sprintf("[truncated by acs-hook: %d bytes] %.512s", len(h.Prompt), h.Prompt)
+		if text, err = json.Marshal(prompt); err != nil || len(text) > maxObservedContent {
+			text = json.RawMessage(`"[truncated by acs-hook]"`)
+		}
 	}
 	return wrapEnvelope(acs.MethodUserMessage, h.SessionID, acs.UserMessagePayload{
 		Content: []acs.ContentItem{{Type: "text", Value: text}},
