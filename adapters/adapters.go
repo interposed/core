@@ -10,7 +10,7 @@ import (
 	"context"
 
 	aauth "github.com/aauth-dev/aauth-go"
-	"github.com/interposed/core/seam"
+	"github.com/interposed/engine/seam"
 )
 
 // AAuthIdentity is the IdentityResolver backed by aauth-go. It resolves a

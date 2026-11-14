@@ -33,15 +33,15 @@ The engine is shared. Track B is Track A plus wiring, never a fork of it.
 Decided 2026-11-13. The combo is **core**; the engine is **enforcer**. The owner has
 already performed the directory rename:
 
-- `/sec/enforcer` = the engine (Track A). Module path is still
-  `github.com/interposed/core` internally (a residual; see D5), but the repo and the
-  product name are "enforcer".
+- `/sec/engine` = the engine (Track A), module `github.com/interposed/engine`
+  (renamed from `enforcer`/`interposed/core` 2026-11-14; D5 resolved - the lib
+  enforces, guards, and observes, so it is not named after one posture).
 - `/sec/core` = the combo (Track B), module `github.com/interposed/interposed`, package
   `interposed`, branded "core". Its `stack.go` already composes `compose.Core(enforcer,
   file policy, OCSF sink, aauth identity, human gate)`. The combo **imports** the engine
-  (`replace github.com/interposed/core => ../enforcer`, fixed 2026-11-13 so it builds).
+  (`replace github.com/interposed/engine => ../engine`).
 
-So "core = the combo" and "enforcer = the engine" is settled. Everything still runs as
+So "core = the combo" and "engine = the engine" is settled. Everything still runs as
 the `interposed` binary, so the CLI did not churn. The one residual is the engine's
 module path (D5): the dir is `enforcer` but the Go module is still named `core`, which we
 can rename later; it does not block anything today.
@@ -253,7 +253,7 @@ gaps (acs-go wire, Provenance, AgBOM dynamics).
 
 ## 6. acs-go
 
-A new Go package (sibling, or `github.com/interposed/core/acs`) implementing the ACS wire
+A new Go package (sibling, or `github.com/interposed/engine/acs`) implementing the ACS wire
 contract: envelope encode/decode against the published v0.1.x schemas, the handshake with
 profile declaration, the Guardian server loop, and host shims. It is deliberately a Go
 peer to their TypeScript reference, which is a real contribution to the standard (they
@@ -310,10 +310,10 @@ enforcement - the whole combo, and the one thing no cooperative-only standard ca
 
 ## 10. Open decisions for the owner
 
-- **D1. Naming. RESOLVED 2026-11-13.** Combo = "core" (`/sec/core`, module
-  `github.com/interposed/interposed`), engine = "enforcer" (`/sec/enforcer`). Dirs renamed;
-  combo now imports the engine. Residual: the `compose` tier label `core` and the engine's
-  module path (see D5).
+- **D1. Naming. RESOLVED 2026-11-13, amended 2026-11-14.** Combo = "core" (`/sec/core`,
+  module `github.com/interposed/interposed`), engine = "engine" (`/sec/engine`, module
+  `github.com/interposed/engine`; was "enforcer", renamed so the lib is not named after
+  one posture now that guard exists). Dirs renamed; combo imports the engine.
 - **D2. acs-go location. RESOLVED 2026-11-13.** Own repo at `/sec/acs-go`, module
   `github.com/interposed/acs-go` (remote `interposed/acs-go`), imported by the combo via a
   replace directive exactly like aauth-go. Kept backend-neutral and stdlib-only on purpose:
@@ -325,8 +325,7 @@ enforcement - the whole combo, and the one thing no cooperative-only standard ca
 - **D4. Identity posture to the maintainers.** Offer aauth as a reference answer to their
   open Identity workstream, or keep aauth as our deployment's declared scheme only. The
   author already reached out, so this is a live relationship decision, not just technical.
-- **D5. Engine module path.** The engine dir is now `enforcer` but its Go module is still
-  `github.com/interposed/core`. Rename it to `github.com/interposed/enforcer` (a mechanical
-  sweep of import paths across the engine, plus the combo's one `require`/`replace` line),
-  or leave it until an external Track A consumer makes the mismatch a real problem. The
-  combo keeps its own module path `github.com/interposed/interposed` as-is.
+- **D5. Engine module path.** RESOLVED 2026-11-14: repo, dir, and module are all
+  `engine` (`github.com/interposed/engine`); the mechanical sweep landed across the
+  engine, the combo, and human-gate's coregate. The combo keeps its own module path
+  `github.com/interposed/interposed` as-is.

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	acs "github.com/interposed/acs-go/pkg/acs"
-	"github.com/interposed/core/enforcer"
+	"github.com/interposed/engine/enforcer"
 )
 
 func hookEnv(t *testing.T, method, payload string) *acs.Request {

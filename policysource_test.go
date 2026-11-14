@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/interposed/core/policy"
+	"github.com/interposed/engine/policy"
 )
 
 func writePolicy(t *testing.T, dir, name, content string) string {

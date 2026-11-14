@@ -21,8 +21,8 @@ scope only the genuine gaps.
 - **[D]** Drafted or a direction only; not built.
 - **[N]** New ACS-specific work; nothing maps to it yet.
 
-On-disk reality after the rename: engine at `/sec/enforcer` (module still
-`github.com/interposed/core`), combo at `/sec/core` (module
+On-disk reality after the rename: engine at `/sec/engine` (module
+`github.com/interposed/engine`, renamed 2026-11-14), combo at `/sec/core` (module
 `github.com/interposed/interposed`, branded "core"), which now imports the engine.
 
 ## Headline

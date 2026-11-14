@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	aauth "github.com/aauth-dev/aauth-go"
-	"github.com/interposed/core/seam"
+	"github.com/interposed/engine/seam"
 )
 
 func TestResolveNoTokenIsUnverified(t *testing.T) {

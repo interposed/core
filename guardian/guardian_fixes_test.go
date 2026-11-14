@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	acs "github.com/interposed/acs-go/pkg/acs"
-	"github.com/interposed/core/compose"
-	"github.com/interposed/core/enforcer"
-	"github.com/interposed/core/policy"
-	"github.com/interposed/core/seam/defaults"
+	"github.com/interposed/engine/compose"
+	"github.com/interposed/engine/enforcer"
+	"github.com/interposed/engine/policy"
+	"github.com/interposed/engine/seam/defaults"
 )
 
 // core/guardian:classifyExec:argv0-whitespace-split-shell-metachar-bypass:

@@ -31,7 +31,7 @@ import (
 
 	aauth "github.com/aauth-dev/aauth-go"
 	acs "github.com/interposed/acs-go/pkg/acs"
-	"github.com/interposed/core/enforcer"
+	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/human-gate/coregate"
 	interposed "github.com/interposed/interposed"
 	"github.com/interposed/interposed/adapters"

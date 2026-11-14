@@ -2,7 +2,7 @@ module github.com/interposed/interposed
 
 go 1.27.4
 
-require github.com/interposed/core v0.0.0
+require github.com/interposed/engine v0.0.0
 
 require (
 	github.com/cilium/ebpf v0.22.0 // indirect
@@ -37,7 +37,7 @@ require (
 
 replace github.com/interposed/acs-go => ../acs-go
 
-replace github.com/interposed/core => ../enforcer
+replace github.com/interposed/engine => ../engine
 
 replace github.com/aauth-dev/aauth-go => ../aauth-go
 

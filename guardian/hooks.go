@@ -7,8 +7,8 @@ import (
 	"time"
 
 	acs "github.com/interposed/acs-go/pkg/acs"
-	"github.com/interposed/core/enforcer"
-	"github.com/interposed/core/seam"
+	"github.com/interposed/engine/enforcer"
+	"github.com/interposed/engine/seam"
 )
 
 var _ acs.HookDecider = (*Decider)(nil)

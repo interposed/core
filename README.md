@@ -7,11 +7,11 @@ seams. This is the well-tested repo that becomes the shipping daemon; the legacy
 daemon is archived once everything is migrated here.
 
 ```
-enforcer (engine) + aauth-go (identity) + human-gate (consent) + acs-go (ACS wire) = core
+engine + aauth-go (identity) + human-gate (consent) + acs-go (ACS wire) = core
 ```
 
-- **enforcer** stays the open, standalone engine (module `github.com/interposed/core`,
-  checked out at `../enforcer`). It knows nothing about identity, consent, orgs,
+- **engine** stays the open, standalone engine (module `github.com/interposed/engine`,
+  checked out at `../engine`; renamed from `enforcer` 2026-11-14). It knows nothing about identity, consent, orgs,
   or UI. It is importable and published on its own.
 - **acs-go** is the standalone Go implementation of the ACS wire (`../acs-go`),
   backend-neutral, imported here like aauth-go.
@@ -24,7 +24,7 @@ Composing for real, and enforcing on Linux. `interposed status` assembles the
 core combo and prints the wired pieces on any platform:
 
 ```
-$ interposed status --policy ../enforcer/profiles/agent-strict.yaml
+$ interposed status --policy ../engine/profiles/agent-strict.yaml
 interposed composition:
   audit:    OCSF audit sink
   consent:  human-gate (consent)

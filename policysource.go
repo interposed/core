@@ -8,7 +8,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/interposed/core/policy"
+	"github.com/interposed/engine/policy"
 )
 
 // PinnedPolicySource serves the policy that was on disk when the process

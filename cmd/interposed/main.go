@@ -20,7 +20,7 @@ import (
 	"os"
 	"sort"
 
-	"github.com/interposed/core/runner"
+	"github.com/interposed/engine/runner"
 	interposed "github.com/interposed/interposed"
 )
 

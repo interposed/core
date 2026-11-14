@@ -5,10 +5,10 @@
 package interposed
 
 import (
-	"github.com/interposed/core/compose"
-	"github.com/interposed/core/enforcer"
-	"github.com/interposed/core/seam"
-	"github.com/interposed/core/seam/defaults"
+	"github.com/interposed/engine/compose"
+	"github.com/interposed/engine/enforcer"
+	"github.com/interposed/engine/seam"
+	"github.com/interposed/engine/seam/defaults"
 	"github.com/interposed/human-gate/coregate"
 	"github.com/interposed/interposed/adapters"
 )
