@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -469,8 +470,8 @@ func envOr(key, def string) string {
 }
 
 // loadSigPublicKey parses a PEM PKIX public key of a type the ACS algorithm
-// enum covers: *ecdsa.PublicKey (ECDSA-P256) or *rsa.PublicKey
-// (RSA-PSS-SHA256).
+// enum covers: *ecdsa.PublicKey (ECDSA-P256), *rsa.PublicKey
+// (RSA-PSS-SHA256), or *mldsa.PublicKey (ML-DSA-44/65/87, FIPS 204).
 func loadSigPublicKey(pemBytes []byte) (crypto.PublicKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
@@ -481,7 +482,7 @@ func loadSigPublicKey(pemBytes []byte) (crypto.PublicKey, error) {
 		return nil, fmt.Errorf("sig pubkey: %w", err)
 	}
 	switch pub.(type) {
-	case *ecdsa.PublicKey, *rsa.PublicKey:
+	case *ecdsa.PublicKey, *rsa.PublicKey, *mldsa.PublicKey:
 		return pub, nil
 	}
 	return nil, fmt.Errorf("sig pubkey: no ACS signature algorithm for a %T key", pub)
