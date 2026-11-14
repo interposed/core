@@ -82,6 +82,19 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 	pr := d.resolveIdentity(ctx, env)
 	cl := d.classify(pol, tc)
 
+	// Guard posture: denies block exactly as in enforce, but a would-be
+	// quarantine hardens to a silent deny - no consent ceremony, no "ask".
+	// Policy verdicts already arrive hardened (policy.harden); this covers the
+	// classifier's own holds (shell metacharacters, unmapped capabilities,
+	// capability/argument mismatches), which must not promise a ceremony that
+	// guard will never run.
+	if pol.Posture == policy.Guard && cl.act == policy.Quarantine {
+		cl.act = policy.Deny
+		if !strings.HasSuffix(cl.rule, "(guard)") {
+			cl.rule += " (guard)"
+		}
+	}
+
 	// Observe posture: a would-be deny or quarantine is recorded and allowed
 	// through, mirroring the kernel path's observe mode.
 	if pol.Posture == policy.Observe && cl.act != policy.Allow {

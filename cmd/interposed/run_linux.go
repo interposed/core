@@ -231,10 +231,12 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 	}
 
 	obs := *observe || p.Posture == policy.Observe
+	guard := !obs && p.Posture == policy.Guard
 
 	cfg := runner.Config{
 		Backend: ld,
 		Observe: obs,
+		Guard:   guard,
 		Deny:    deny,
 		Sink:    defaults.NewOCSFSink(os.Stdout),
 		Status:  os.Stderr,
@@ -244,8 +246,9 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 	}
 	// The core combo's consent: route an unknown binary to the human-gate ceremony.
 	// coregate's zero value (nil approver) is fail-closed, which is exactly what
-	// --no-consent asks for.
-	if !obs && !*noConsent {
+	// --no-consent asks for. GUARD posture wires no gate at all: an unknown
+	// binary is a silent deny, never a ceremony.
+	if !obs && !guard && !*noConsent {
 		cfg.Gate = coregate.Gate{Approver: humangate.NewTTYApprover()}
 	}
 
@@ -256,12 +259,14 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 	switch {
 	case obs:
 		consent = "observe (no consent)"
+	case guard:
+		consent = "guard (silent deny, no consent path)"
 	case *noConsent:
 		consent = "fail-closed (no consent)"
 	}
 	fmt.Fprintf(os.Stderr, "interposed: core -- enforcer + aauth identity + %s\n", consent)
 	fmt.Fprintf(os.Stderr, "interposed: policy %q loaded (%d allowed + %d denied inodes, %s)\n",
-		p.Name, countBit(me.Verdicts, compile.AllowExec), len(deny), postureWord(obs))
+		p.Name, countBit(me.Verdicts, compile.AllowExec), len(deny), postureWord(obs, guard))
 
 	if *pid != 0 {
 		if err := cfg.Attach(ctx, uint32(*pid)); err != nil {
@@ -278,9 +283,12 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 	return code
 }
 
-func postureWord(observe bool) string {
-	if observe {
+func postureWord(observe, guard bool) string {
+	switch {
+	case observe:
 		return "observe"
+	case guard:
+		return "guard"
 	}
 	return "enforce"
 }
