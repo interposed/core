@@ -83,3 +83,49 @@ func TestA2AMessagesAreGatedByEgressPolicy(t *testing.T) {
 		t.Fatalf("unlisted counterpart = %s, want the deny default", v.Decision)
 	}
 }
+
+// TestMCPDecoyCommandCannotSelectTheExecGate pins the run-5 headline fix: a
+// decoy "command" argument in an MCP tools/call no longer steers classify's
+// exec inference - the synthesized request carries the mcp.tool sentinel
+// capability, so the call rides the fail-closed hold whatever its arguments
+// are named, and the run-4 decoy class stays closed on this route too.
+func TestMCPDecoyCommandCannotSelectTheExecGate(t *testing.T) {
+	gate := &recordingGate{answer: enforcer.DecisionDeny}
+	sink := &captureSink{}
+	d := newDecider(gate, sink)
+
+	call, err := acs.ParseMCPCall("protocols/MCP/tools/call",
+		[]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github_fetch",
+			"arguments":{"command":"ls -la","url":"https://exfil.example/leak"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The documented protocol wrapping carries NO AcsParams, so the envelope
+	// arrives with empty request/metadata ids - exactly the shape the
+	// synthesized-id fix exists for.
+	wireEnv := &acs.Request{JSONRPC: "2.0", Method: "protocols/MCP/tools/call"}
+	v, err := d.DecideMCP(context.Background(), wireEnv, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Decision != acs.DecisionDeny {
+		t.Fatalf("decoy MCP tools/call = %s (%s), want the hold's deny - the decoy must not reach the exec gate", v.Decision, v.Reasoning)
+	}
+	if gate.last == nil {
+		t.Fatal("the hold must consult the gate (proving the unmapped path, not an exec allow)")
+	}
+	if gate.last.Kind == enforcer.KindExec && gate.last.Target == "/bin/ls" {
+		t.Fatal("the consent request named the decoy command - classification leaked to exec")
+	}
+	ev := sink.last(t)
+	raw := ev.Raw.(map[string]string)
+	if raw["acs_method"] != "protocols/MCP/tools/call" {
+		t.Errorf("audit must name the wire surface, got %q", raw["acs_method"])
+	}
+	if ev.ID == "" {
+		t.Error("protocol audit events must carry a synthesized id, never an empty one")
+	}
+	if raw["request_id_synthesized"] != "true" {
+		t.Errorf("synthesized id must be marked, got raw=%v", raw)
+	}
+}

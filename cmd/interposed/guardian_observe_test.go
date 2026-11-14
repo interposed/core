@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -144,5 +145,23 @@ func TestSessionEndReasonMapsConservatively(t *testing.T) {
 		if p.Reason != want {
 			t.Errorf("host reason %q -> %q, want %q", host, p.Reason, want)
 		}
+	}
+}
+
+// TestObservationalContentIsTruncatedBeforeEnveloping pins the run-5 fix: a
+// padded tool output can no longer push the observational envelope past the
+// guardian's 1 MiB cap and silently drop the step from the audit stream.
+func TestObservationalContentIsTruncatedBeforeEnveloping(t *testing.T) {
+	big, _ := json.Marshal(strings.Repeat("A", 2<<20))
+	env := toolResultEnvelope(hookInput{SessionID: "s", ToolName: "Bash", ToolResponse: big})
+	if env == nil {
+		t.Fatal("envelope not built")
+	}
+	b, _ := json.Marshal(env)
+	if len(b) > 1<<20 {
+		t.Fatalf("observational envelope is %d bytes; it must stay under the guardian's 1 MiB cap", len(b))
+	}
+	if !strings.Contains(string(b), "truncated by acs-hook") {
+		t.Error("truncation must be marked in the payload, never silent")
 	}
 }

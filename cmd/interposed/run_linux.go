@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/interposed/engine/compile"
@@ -175,6 +176,14 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 	for _, u := range me.Unresolved {
 		fmt.Fprintf(os.Stderr, "interposed run: warning: exec rule path not on disk, skipped: %s\n", u)
 	}
+	// Path-scoped deny/quarantine egress rules are enforceable only by a
+	// URL-decision surface, which this runtime does not wire; the compile
+	// contract says a runtime without one must warn that they are inert
+	// rather than let the operator believe a written deny covers the path
+	// (run-5 finding: unenforced-path-scoped-egress-denies-silently-inert).
+	for _, r := range me.UnenforcedEgress {
+		fmt.Fprintf(os.Stderr, "interposed run: warning: path-scoped egress %s %q%s is NOT enforced by this runtime (no URL gate wired); the host-level rules still apply\n", r.Action, r.Host, r.Path)
+	}
 
 	ld, err := loader.New()
 	if err != nil {
@@ -196,11 +205,25 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 			fmt.Fprintf(os.Stderr, "interposed run: program host rules: %v\n", err)
 			return 1
 		}
+		enforcing := !(*observe || p.Posture == policy.Observe)
 		for _, r := range failed {
-			fmt.Fprintf(os.Stderr, "interposed run: warning: egress host %q did not resolve; rule not programmed (unreachable under default-deny)\n", r.Host)
+			// A deny-or-hold host rule that cannot be programmed is fail-open
+			// under default-allow egress: the host stays reachable by address
+			// with no verdict written, and SNI matching is best-effort depth
+			// only. Refuse to run, exactly as the engine's own run command
+			// does; the earlier warning here hardcoded a default-deny
+			// assumption that was never checked (run-5 finding:
+			// failed-deny-host-resolution-no-refusal-fail-open). The
+			// predicate uses the posture-hardened action so guard-hardened
+			// quarantines count as the denies they are.
+			if p.Effective(r.Action) != policy.Allow && p.Defaults.Egress == policy.Allow && enforcing {
+				fmt.Fprintf(os.Stderr, "interposed run: egress %s host %q did not resolve and cannot be enforced under default-allow egress; refusing to run (fail-closed)\n", r.Action, r.Host)
+				return 1
+			}
+			fmt.Fprintf(os.Stderr, "interposed run: warning: egress host %q did not resolve; rule not programmed (unreachable only under default-deny)\n", r.Host)
 		}
 		for _, r := range deferred {
-			switch r.Action {
+			switch p.Effective(r.Action) { // guard: quarantine is a written deny
 			case policy.Allow:
 				// Allowed names feed the in-kernel DNS observer: addresses the
 				// watched process resolves are learned as they appear, so
@@ -214,11 +237,27 @@ blocked. Audit is JSON on stdout; the run log is on stderr.
 				if err := ld.DenySNI(r.Host); err != nil {
 					fmt.Fprintf(os.Stderr, "interposed run: warning: sni deny %q: %v\n", r.Host, err)
 				}
+				// A wildcard deny has no address floor: under default-allow
+				// egress that is fail-open for a written deny. Refuse, as
+				// the engine's run command does.
+				if strings.Contains(r.Host, "*") && p.Defaults.Egress == policy.Allow && enforcing {
+					fmt.Fprintf(os.Stderr, "interposed run: wildcard egress deny %q has no address floor under default-allow egress (SNI matching is best-effort only); refusing to run (fail-closed) - use default-deny egress or exact hosts\n", r.Host)
+					return 1
+				}
 			case policy.Quarantine:
 				// A quarantined name is held at the addresses it resolved to
 				// just now (kernel verdict 3, openable only by a scoped
-				// grant). There is no learned-set form of a hold, so address
-				// drift after start is governed by the egress default.
+				// grant). There is no learned-set form of a hold, so a
+				// WILDCARD hold is enforced by nothing: refuse under
+				// default-allow, warn under default-deny (run-5 finding:
+				// wildcard quarantine had no kernel form and no warning).
+				if strings.Contains(r.Host, "*") {
+					if p.Defaults.Egress == policy.Allow && enforcing {
+						fmt.Fprintf(os.Stderr, "interposed run: wildcard egress quarantine %q cannot be held under default-allow egress; refusing to run (fail-closed) - use default-deny egress or exact hosts\n", r.Host)
+						return 1
+					}
+					fmt.Fprintf(os.Stderr, "interposed run: warning: wildcard egress quarantine %q has no hold form; the names are unreachable only via the default-deny floor\n", r.Host)
+				}
 			}
 		}
 	}

@@ -12,10 +12,14 @@ package guardian
 // path: quarantine under enforce (held for consent), a silent deny under
 // guard, a defer under defer-holds. Fail-closed, never fail-open.
 //
-// A2A: an outbound or inbound agent-to-agent message is, to this policy
-// model, network reach: the counterpart agent's URL is gated through the
-// same egress rules the kernel floor enforces. A message whose context names
-// no counterpart URL cannot be policy-checked and lands on the unmapped path.
+// A2A: an agent-to-agent message is, to this policy model, network reach:
+// the CLAIMED counterpart URL (the to-card only; see acs.CounterpartURL) is
+// gated through the egress rule set. This is a claim-based gate, not the
+// kernel floor: the cards are unauthenticated and nothing binds the claimed
+// URL to the real delivery target, so its value is honest policy pressure on
+// a cooperative sender plus audit attribution - the address-level backstop
+// remains the kernel tier. A message whose context names no counterpart
+// cannot be policy-checked and lands on the unmapped hold, fail-closed.
 
 import (
 	"context"
@@ -26,13 +30,28 @@ import (
 
 var _ acs.ProtocolDecider = (*Decider)(nil)
 
+// CapabilityMCPTool is the sentinel capability every synthesized MCP tools/call
+// carries. It exists so classify() can NEVER fall into its empty-capability
+// argument-shape inference on this path: an MCP tool's arguments are named by
+// the attacker, so an argument called "command" must not be allowed to select
+// the exec gate and have the whole invocation judged by its value (audit
+// finding run-5 core/guardian:DecideMCP:synthesized-toolcall-empty-capability-
+// reopens-decoy-exec-inference, the MCP reopen of run-4's decoy finding). A
+// capability with no classify mapping rides the unmapped hold: consent under
+// enforce, silent deny under guard, defer under defer-holds - fail-closed.
+const CapabilityMCPTool = "mcp.tool"
+
+// CapabilityMCPSurface marks a non-tools/call MCP surface (initialize,
+// prompts/get, resources/read, notifications), same fail-closed hold.
+const CapabilityMCPSurface = "mcp.surface"
+
 // DecideMCP governs one wrapped MCP message.
 func (d *Decider) DecideMCP(ctx context.Context, env *acs.Request, call *acs.MCPCall) (acs.Verdict, error) {
 	if tc, ok := call.ToolCall(); ok {
 		raw := map[string]json.RawMessage{}
 		if len(tc.Arguments) > 0 {
-			// Best-effort decode: a non-object arguments value simply yields
-			// no named arguments, and the unmapped path holds it.
+			// Best-effort decode for audit labeling only; the verdict never
+			// depends on the argument shape (see CapabilityMCPTool).
 			_ = json.Unmarshal(tc.Arguments, &raw)
 		}
 		args := make(map[string]acs.Argument, len(raw))
@@ -40,15 +59,17 @@ func (d *Decider) DecideMCP(ctx context.Context, env *acs.Request, call *acs.MCP
 			args[k] = acs.Argument{Value: v}
 		}
 		return d.DecideToolCall(ctx, env, acs.ToolCallRequest{
-			Tool:      acs.Tool{Name: tc.Name},
-			Arguments: args,
+			Tool:       acs.Tool{Name: tc.Name},
+			Capability: CapabilityMCPTool,
+			Arguments:  args,
 		})
 	}
 	// Not a tools/call: no mapping onto the policy model exists yet, so the
 	// surface rides the unmapped-capability path (quarantine under enforce,
 	// deny under guard) with a name that says what it was.
 	return d.DecideToolCall(ctx, env, acs.ToolCallRequest{
-		Tool: acs.Tool{Name: "mcp:" + call.Method},
+		Tool:       acs.Tool{Name: "mcp:" + call.Method},
+		Capability: CapabilityMCPSurface,
 	})
 }
 

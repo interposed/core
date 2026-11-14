@@ -18,6 +18,8 @@ package guardian
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -279,6 +281,16 @@ func (d *Decider) classify(pol *policy.Policy, tc acs.ToolCallRequest) classifie
 	}
 }
 
+// newAuditID mints a random event id for envelopes that carry none (the
+// protocol wrappings); crypto/rand so ids cannot collide by sender choice.
+func newAuditID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "acs-unidentified"
+	}
+	return "acs-" + hex.EncodeToString(b[:])
+}
+
 // sanitizeLabel keeps attacker-supplied strings printable wherever they enter
 // rule text, consent prompts, or logs: control bytes (terminal escapes, CR/LF)
 // become '.' so envelope content can never restructure what a human or a log
@@ -395,6 +407,7 @@ func (d *Decider) audit(ctx context.Context, env *acs.Request, tc acs.ToolCallRe
 	}
 	raw := map[string]string{
 		"source":             "acs",
+		"acs_method":         env.Method,
 		"claimed_agent_id":   env.Params.Metadata.AgentID,
 		"claimed_session_id": env.Params.Metadata.SessionID,
 		"request_id":         env.Params.RequestID,
@@ -404,8 +417,19 @@ func (d *Decider) audit(ctx context.Context, env *acs.Request, tc acs.ToolCallRe
 	if e := pr.Attrs["auth_error"]; e != "" {
 		raw["auth_error"] = e
 	}
+	id := env.Params.RequestID
+	if id == "" {
+		// The documented protocol wrappings carry no AcsParams, so every
+		// MCP/A2A decision would land here with an empty event id and empty
+		// claimed attribution (run-5 finding: protocol-envelope-empty-
+		// acsparams-attribution). Synthesize an id so the event still joins
+		// to the wire exchange; the acs_method key above names the surface,
+		// and attribution to the actor rides the resolved principal.
+		id = newAuditID()
+		raw["request_id_synthesized"] = "true"
+	}
 	_ = d.Comp.Audit.Emit(ctx, &enforcer.Event{
-		ID:          env.Params.RequestID,
+		ID:          id,
 		Kind:        cl.kind,
 		Process:     tc.Tool.Name,
 		ProcArgs:    cl.argv,

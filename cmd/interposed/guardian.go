@@ -14,6 +14,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/mldsa"
@@ -27,6 +28,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	aauth "github.com/aauth-dev/aauth-go"
@@ -35,6 +37,7 @@ import (
 	"github.com/interposed/core/adapters"
 	"github.com/interposed/core/guardian"
 	"github.com/interposed/engine/enforcer"
+	"github.com/interposed/engine/seam/defaults"
 	"github.com/interposed/human-gate/coregate"
 )
 
@@ -123,7 +126,13 @@ func guardianCmd(args []string) int {
 	g.RequireSignature = *requireSig
 	if *traceOCSF != "" {
 		if *traceOCSF == "-" {
-			g.Trace = os.Stdout
+			// stdout is ALSO the composition's audit stream. Two independent
+			// JSONL producers on one pipe fd interleave past PIPE_BUF, so
+			// both go through one mutex-guarded line writer (run-5 finding:
+			// trace-ocsf-stdout:unsynchronized-interleaved-jsonl-writers).
+			shared := &lineWriter{w: os.Stdout}
+			g.Trace = shared
+			comp.Audit = defaults.NewOCSFSink(shared)
 		} else {
 			f, err := os.OpenFile(*traceOCSF, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 			if err != nil {
@@ -179,6 +188,30 @@ func guardianCmd(args []string) int {
 			return 2
 		}
 		sigNote += ", required"
+	}
+
+	// Pre-dispatch refusals (bad signature, oversized, unparseable) would
+	// otherwise leave no record in any stream - exactly the traffic an
+	// investigator wants (run-5 finding: signature-rejected-gate-deny-
+	// bypasses-trace-and-audit). Record them in the audit stream.
+	g.OnRefused = func(env *acs.Request, reason string) {
+		ev := &enforcer.Event{
+			ID:          "acs-refused",
+			Kind:        enforcer.KindUnknown,
+			Process:     "acs:wire",
+			Disposition: enforcer.DispDeny,
+			Target:      reason,
+			At:          time.Now(),
+		}
+		raw := map[string]string{"source": "acs", "refused": "pre-dispatch", "reason": reason}
+		if env != nil {
+			raw["acs_method"] = env.Method
+			raw["claimed_agent_id"] = env.Params.Metadata.AgentID
+			raw["claimed_session_id"] = env.Params.Metadata.SessionID
+			raw["request_id"] = env.Params.RequestID
+		}
+		ev.Raw = raw
+		_ = comp.Audit.Emit(context.Background(), ev)
 	}
 
 	mux := http.NewServeMux()
@@ -403,11 +436,37 @@ func hookEnvelope(h hookInput) (*acs.Request, bool) {
 
 // userMessageEnvelope maps a UserPromptSubmit hook onto steps/userMessage.
 // An empty prompt has nothing to audit and maps to nothing.
+// maxObservedContent caps attacker-sized content embedded in an observational
+// envelope. The guardian refuses envelopes over 1 MiB before any record is
+// made, and the shim treats that refusal as lost telemetry - which let the
+// governed agent choose, per step, whether its results were audited, just by
+// padding its output (run-5 finding: oversized-observational-envelope-silent-
+// audit-evasion). Truncating before enveloping keeps every step auditable;
+// the truncation is marked so the record never pretends to be complete.
+const maxObservedContent = 256 << 10
+
+// truncateObserved bounds one content value, marking the cut.
+func truncateObserved(v []byte) json.RawMessage {
+	if len(v) <= maxObservedContent {
+		return v
+	}
+	marked, err := json.Marshal(fmt.Sprintf("[truncated by acs-hook: %d bytes, first %d shown] %.512s",
+		len(v), maxObservedContent, v))
+	if err != nil {
+		return json.RawMessage(`"[truncated by acs-hook]"`)
+	}
+	return marked
+}
+
 func userMessageEnvelope(h hookInput) *acs.Request {
 	if h.Prompt == "" {
 		return nil
 	}
-	text, err := json.Marshal(h.Prompt)
+	prompt := h.Prompt
+	if len(prompt) > maxObservedContent {
+		prompt = fmt.Sprintf("[truncated by acs-hook: %d bytes] %.512s", len(h.Prompt), h.Prompt)
+	}
+	text, err := json.Marshal(prompt)
 	if err != nil {
 		return nil
 	}
@@ -429,7 +488,7 @@ func toolResultEnvelope(h hookInput) *acs.Request {
 		Outputs:    []acs.OutputItem{},
 	}
 	if len(h.ToolResponse) > 0 {
-		tr.Outputs = append(tr.Outputs, acs.OutputItem{Value: h.ToolResponse})
+		tr.Outputs = append(tr.Outputs, acs.OutputItem{Value: truncateObserved(h.ToolResponse)})
 	}
 	return wrapEnvelope(acs.MethodToolCallResult, h.SessionID, tr)
 }
@@ -513,6 +572,19 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// lineWriter serializes whole-line writes across every producer sharing one
+// file descriptor, so concurrent JSONL emitters cannot interleave half-lines.
+type lineWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // loadSigPublicKey parses a PEM PKIX public key of a type the ACS algorithm
