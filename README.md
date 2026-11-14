@@ -44,6 +44,10 @@ interposed composition:
 - **`interposed run`** swaps the BPF-LSM enforcer in for the no-op (via the
   engine's loader) and enforces a policy on a process tree, routing an unknown
   binary to the human-gate consent ceremony. Proven on Linux 6.12 and 7.0.
+  A `posture: guard` policy drops the ceremony leg entirely: denies block
+  exactly as in enforce, but an unknown binary is a silent deny - no hold, no
+  consent, no human in the loop (the posture for unattended agent runs; a
+  profile can set it per agent under a machine-level enforce file).
   At parity with the engine's own run command: `--policy-key` refuses to start
   on a policy without a valid detached ed25519 signature, `--profile` selects
   a named sub-policy (an unknown name falls back to the base policy, never to
@@ -68,16 +72,19 @@ interposed composition:
   file never changes verdicts (it is detected and warned about; restart to
   apply), and `--policy-pubkey` refuses to start on a policy without a valid
   detached ed25519 signature. Envelope signatures verify HMAC-SHA256 and, via
-  `--sig-pubkey-id`/`--sig-pubkey-file`, the classical ACS-Crypto algorithms
-  (ECDSA-P256, RSA-PSS-SHA256).
+  `--sig-pubkey-id`/`--sig-pubkey-file`, the asymmetric ACS-Crypto algorithms
+  acs-go implements (ECDSA-P256, RSA-PSS-SHA256, and the ML-DSA parameter
+  sets). Under a guard-posture policy the guardian never answers `ask`: a
+  would-be hold is a plain deny.
 
 What is **not** here yet (deliberately): gating (rather than auditing) the
 memory and message hooks (needs a policy vocabulary for memory stores first),
 `protocols/MCP` and the A2A hooks (no published ACS payload schema in v0.1.0),
 a decision core that *produces* `modify` and `defer` verdicts (the wire
 renders both per the published schemas; this decider speaks
-allow/deny/ask), the post-quantum ACS-Crypto algorithms (ML-DSA / SLH-DSA;
-no Go standard-library PQC signatures yet), the Trace / Inspect / Provenance
+allow/deny/ask), the two SLH-DSA ACS-Crypto algorithms (no FIPS 205 in the
+Go standard library yet; ML-DSA and the hybrids are implemented in acs-go
+and verified here), the Trace / Inspect / Provenance
 conformance profiles, threading a verified principal onto the kernel event
 path, and the escalation / authority / routing plane. See
 [`WIRING.md`](WIRING.md) and [`docs/CORE-COMBO-PLAN.md`](docs/CORE-COMBO-PLAN.md).
