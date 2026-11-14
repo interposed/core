@@ -130,3 +130,40 @@ func TestAgBOMChangedDiffIsAudited(t *testing.T) {
 		t.Errorf("audit record lacks the diff facts: %v", raw)
 	}
 }
+
+// TestLifecycleHooksAuditMetadataNeverContent pins the core's treatment of
+// the lifecycle slice: a skillRegister with an inspectable body and a turnEnd
+// with a summary land in the audit as counts, digests, and ids - the body and
+// the summary text never do.
+func TestLifecycleHooksAuditMetadataNeverContent(t *testing.T) {
+	sink := &captureSink{}
+	d := newDecider(&recordingGate{answer: enforcer.DecisionDeny}, sink)
+
+	reg := agbomEnv(t, acs.MethodSkillRegister, `{"skill_id": "deployer", "declared_capabilities": ["process.execute"],
+		"definition": {"digest": {"algorithm": "sha-256", "value": "aabb"}, "body": "SECRET-INLINE-INSTRUCTIONS"}}`)
+	if v, err := d.DecideHook(context.Background(), reg); err != nil || v.Decision != acs.DecisionAllow {
+		t.Fatalf("skillRegister = %s err %v, want allow", v.Decision, err)
+	}
+	raw := sink.last(t).Raw.(map[string]string)
+	if raw["digest"] != "sha-256:aabb" || raw["declared_capabilities"] != "1" || raw["body_bytes"] != "26" {
+		t.Errorf("skill audit lacks the metadata: %v", raw)
+	}
+	b, _ := json.Marshal(sink.last(t))
+	if strings.Contains(string(b), "SECRET-INLINE-INSTRUCTIONS") {
+		t.Error("the skill body is transient inspection material and must never land in the audit")
+	}
+
+	turn := agbomEnv(t, acs.MethodTurnEnd, `{"turn_id": "t9", "outcome": "completed", "step_count": 3,
+		"summary": {"value": "PRIVATE-TURN-SUMMARY", "provenance": {"provenance_id": "p1", "origin": "agent_generated"}}}`)
+	if v, err := d.DecideHook(context.Background(), turn); err != nil || v.Decision != acs.DecisionAllow {
+		t.Fatalf("turnEnd = %s err %v, want allow", v.Decision, err)
+	}
+	raw = sink.last(t).Raw.(map[string]string)
+	if raw["outcome"] != "completed" || raw["summary_present"] != "true" {
+		t.Errorf("turn audit lacks the metadata: %v", raw)
+	}
+	b, _ = json.Marshal(sink.last(t))
+	if strings.Contains(string(b), "PRIVATE-TURN-SUMMARY") {
+		t.Error("the turn summary text must never land in the audit")
+	}
+}

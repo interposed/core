@@ -94,6 +94,91 @@ func summarizeHook(payload any) (string, map[string]string) {
 			extra["memory_id"] = sanitizeLabel(p.MemoryID)
 		}
 		return "memory:" + storeLabel(p.MemoryStore), extra
+	case acs.SessionStartPayload:
+		if p.PolicyMode != "" {
+			extra["policy_mode"] = p.PolicyMode
+		}
+		if p.UserIdentity != nil && p.UserIdentity.UserID != "" {
+			extra["user_id"] = sanitizeLabel(p.UserIdentity.UserID)
+		}
+		if p.Intent != nil {
+			extra["intent_parsed"] = strconv.Itoa(len(p.Intent.Parsed))
+		}
+		return "session:start", extra
+	case acs.SessionEndPayload:
+		extra["reason"] = p.Reason
+		if p.FinalChainHash != "" {
+			extra["final_chain_hash"] = sanitizeLabel(p.FinalChainHash)
+		}
+		return "session:end", extra
+	case acs.TurnStartPayload:
+		extra["triggered_by"] = p.TriggeredBy
+		if p.ParentTurnID != "" {
+			extra["parent_turn_id"] = sanitizeLabel(p.ParentTurnID)
+		}
+		return "turn:" + sanitizeLabel(p.TurnID), extra
+	case acs.TurnEndPayload:
+		extra["outcome"] = p.Outcome
+		extra["step_count"] = strconv.Itoa(p.StepCount)
+		extra["tool_call_count"] = strconv.Itoa(p.ToolCallCount)
+		extra["summary_present"] = strconv.FormatBool(p.Summary != nil) // the summary text never lands in the audit
+		return "turn:" + sanitizeLabel(p.TurnID), extra
+	case acs.PreCompactPayload:
+		extra["entries"] = strconv.Itoa(len(p.EntriesToCompact))
+		extra["triggered_by"] = p.TriggeredBy
+		if p.EstimatedInputTokens > 0 {
+			extra["estimated_input_tokens"] = strconv.Itoa(p.EstimatedInputTokens)
+		}
+		return "compact:pre", extra
+	case acs.PostCompactPayload:
+		extra["entries"] = strconv.Itoa(len(p.EntriesCompacted))
+		extra["pre_compact_chain_hash"] = sanitizeLabel(p.PreCompactChainHash)
+		extra["post_compact_chain_hash"] = sanitizeLabel(p.PostCompactChainHash)
+		if p.LineageDepthAfter > 0 {
+			extra["lineage_depth_after"] = strconv.Itoa(p.LineageDepthAfter)
+		}
+		// Summary text stays out; its provenance id is the lineage anchor.
+		if p.Summary.Provenance != nil {
+			extra["summary_provenance_id"] = sanitizeLabel(p.Summary.Provenance.ProvenanceID)
+		}
+		return "compact:post", extra
+	case acs.SubagentStartPayload:
+		extra["parent_session_id"] = sanitizeLabel(p.ParentSessionID)
+		extra["parent_step_id"] = sanitizeLabel(p.ParentStepID)
+		extra["intent_derivation"] = p.IntentDerivation
+		if p.Descriptor != nil && p.Descriptor.AgentID != "" {
+			extra["subagent_agent_id"] = sanitizeLabel(p.Descriptor.AgentID)
+		}
+		return "subagent:" + sanitizeLabel(p.SubagentSessionID), extra
+	case acs.SubagentStopPayload:
+		extra["outcome"] = p.Outcome
+		extra["subagent_step_count"] = strconv.Itoa(p.SubagentStepCount)
+		if p.FinalChainHash != "" {
+			extra["final_chain_hash"] = sanitizeLabel(p.FinalChainHash)
+		}
+		return "subagent:" + sanitizeLabel(p.SubagentSessionID), extra
+	case acs.SkillRegisterPayload:
+		extra["digest"] = sanitizeLabel(p.Definition.Digest.Algorithm + ":" + p.Definition.Digest.Value)
+		extra["declared_capabilities"] = strconv.Itoa(len(p.DeclaredCapabilities))
+		extra["body_bytes"] = strconv.Itoa(len(p.Definition.Body)) // the body itself is transient inspection material, never audited
+		if p.Definition.Ref != "" {
+			extra["ref"] = sanitizeLabel(p.Definition.Ref)
+		}
+		return "skill:" + sanitizeLabel(p.SkillID), extra
+	case acs.SkillLoadPayload:
+		extra["digest"] = sanitizeLabel(p.Digest.Algorithm + ":" + p.Digest.Value)
+		extra["load_trigger"] = p.LoadTrigger
+		extra["load_depth"] = strconv.Itoa(len(p.LoadPath))
+		if p.DigestVerified != nil {
+			extra["digest_verified"] = strconv.FormatBool(*p.DigestVerified)
+		}
+		return "skill:" + sanitizeLabel(p.SkillID), extra
+	case acs.SkillUnloadPayload:
+		extra["reason"] = p.Reason
+		if p.ReplacedBy != "" {
+			extra["replaced_by"] = sanitizeLabel(p.ReplacedBy)
+		}
+		return "skill:" + sanitizeLabel(p.SkillID), extra
 	default:
 		return "unknown-hook", extra
 	}
