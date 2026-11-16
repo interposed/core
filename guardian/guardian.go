@@ -106,6 +106,19 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 
 	cl := d.classify(pol, tc)
 
+	// Task scope: a verified principal's token may carry a scope - the envelope
+	// a Person Server granted for this task. When present it caps capability on
+	// top of policy: an allow for a capability the scope does not grant becomes
+	// an out-of-scope deny, so an off-task action is refused even where policy
+	// would permit it. An empty scope (for example a self-issued internal token
+	// that declared none) imposes no cap; policy alone governs.
+	if sc := pr.Attrs["scope"]; sc != "" && cl.act == policy.Allow {
+		if req := scopeForKind(cl.kind); req != "" && !scopeGrants(sc, req) {
+			cl.act = policy.Deny
+			cl.rule = "out of task scope: " + req + " not granted by [" + sc + "]"
+		}
+	}
+
 	// Guard posture: denies block exactly as in enforce, but a would-be
 	// quarantine hardens to a silent deny - no consent ceremony, no "ask".
 	// Policy verdicts already arrive hardened (policy.harden); this covers the
@@ -234,6 +247,37 @@ func (d *Decider) agentPolicy(pr seam.Principal) *policy.Policy {
 		}
 	}
 	return guardFloor()
+}
+
+// scopeForKind maps a classified action to the scope token a task envelope must
+// grant for it. Unknown kinds require no scope (the policy still governs them).
+func scopeForKind(k enforcer.EventKind) string {
+	switch k {
+	case enforcer.KindExec:
+		return "exec"
+	case enforcer.KindConnect:
+		return "egress"
+	case enforcer.KindFileWrite, enforcer.KindFileDelete:
+		return "file:write"
+	case enforcer.KindFileOpen:
+		return "file:read"
+	default:
+		return ""
+	}
+}
+
+// scopeGrants reports whether a space-separated scope set grants the required
+// scope: an exact token, a prefix grant ("file" grants "file:write"), or "*".
+func scopeGrants(scope, required string) bool {
+	for _, s := range strings.Fields(scope) {
+		if s == "*" || s == required {
+			return true
+		}
+		if i := strings.IndexByte(required, ':'); i > 0 && s == required[:i] {
+			return true
+		}
+	}
+	return false
 }
 
 // guardFloor denies unknowns silently: guard posture with deny defaults. It is
