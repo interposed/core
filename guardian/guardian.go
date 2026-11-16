@@ -94,6 +94,16 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 	pol.Normalize()
 
 	pr := d.resolveIdentity(ctx, env)
+
+	// Agent-managed posture: the machine defers each decision to the acting
+	// agent's own policy (resolved AFTER identity). An enrolled agent with a
+	// policy is governed by it; everyone else hits the guard floor. From here
+	// pol is a concrete observe/guard/enforce policy, so the rest is unchanged.
+	if pol.Posture == policy.AgentManaged {
+		pol = d.agentPolicy(pr)
+		pol.Normalize()
+	}
+
 	cl := d.classify(pol, tc)
 
 	// Guard posture: denies block exactly as in enforce, but a would-be
@@ -214,6 +224,27 @@ func (d *Decider) resolveAsk(ctx context.Context, env *acs.Request, tc acs.ToolC
 // the composition's IdentityResolver (aauth in the composed stack). No
 // credential, a failing resolver, or an invalid token all yield an honest
 // unverified principal; Verified is never fabricated here.
+// agentPolicy resolves the policy for the acting principal under agent-managed:
+// the agent's own policy when it has one, else the guard floor - so an
+// unenrolled, unverified, or policy-less caller is granted nothing.
+func (d *Decider) agentPolicy(pr seam.Principal) *policy.Policy {
+	if d.Comp != nil && d.Comp.Agents != nil {
+		if ap := d.Comp.Agents.AgentPolicyFor(pr); ap != nil {
+			return ap
+		}
+	}
+	return guardFloor()
+}
+
+// guardFloor denies unknowns silently: guard posture with deny defaults. It is
+// what a caller with no policy of its own gets under agent-managed.
+func guardFloor() *policy.Policy {
+	return &policy.Policy{
+		Version: 1, Name: "guard-floor", Posture: policy.Guard,
+		Defaults: policy.Defaults{Exec: policy.Deny, FileWrite: policy.Deny, Egress: policy.Deny},
+	}
+}
+
 func (d *Decider) resolveIdentity(ctx context.Context, env *acs.Request) seam.Principal {
 	var subj seam.Subject
 	cred := strings.TrimSpace(acs.Credential(ctx))
