@@ -73,7 +73,12 @@ func principalFromClaims(c *aauth.AuthClaims, pid int) seam.Principal {
 		id = seam.Anonymous(pid).ID
 	}
 	return seam.Principal{
-		ID:       id,
+		ID: id,
+		// Parent carries the verified parent_agent claim (the supervising agent
+		// that spawned this one), so the decider composes a dynamically spawned
+		// subagent under its supervisor's chain (enforcement-model INV-3). It comes
+		// from the signed token, so it is a trustworthy authority link.
+		Parent:   c.ParentAgent,
 		Kind:     "agent",
 		Verified: true,
 		Attrs:    attrs,
