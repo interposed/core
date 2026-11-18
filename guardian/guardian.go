@@ -95,16 +95,43 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 
 	pr := d.resolveIdentity(ctx, env)
 
-	// Agent-managed posture: the machine defers each decision to the acting
-	// agent's own policy (resolved AFTER identity). An enrolled agent with a
-	// policy is governed by it; everyone else hits the guard floor. From here
-	// pol is a concrete observe/guard/enforce policy, so the rest is unchanged.
-	if pol.Posture == policy.AgentManaged {
-		pol = d.agentPolicy(pr)
-		pol.Normalize()
+	// Two-plane selection + supervision composition (enforcement-model.md §0-2),
+	// resolved AFTER identity. A VERIFIED agent is governed by the AGENT plane: its
+	// own signed mandate heads a chain that also carries every supervisor's mandate
+	// up the line, and the effective verdict + governing posture are the MOST
+	// RESTRICTIVE over that chain - so a subagent can never exceed any supervisor
+	// (INV-3, no-widen), and a mandate-less subagent inherits its supervisors'
+	// ceiling. Everyone else (unidentified/manual, or a verified agent with no
+	// mandate anywhere in its chain) is governed by the MACHINE plane. A bare
+	// claimed agent_id with no verified token is NOT an identity, so it can never
+	// borrow a mandate (INV-1/2). Under the legacy agent-managed machine posture, a
+	// machine-plane caller gets the guard floor (deny unknowns).
+	var chain []*policy.Policy
+	if pr.Verified && d.Comp.Agents != nil {
+		chain = agentChain(d.Comp.Agents, pr)
 	}
+	switch {
+	case len(chain) > 0:
+		pol = chain[0] // agent plane: the governing mandate heads the chain
+	case pol.Posture == policy.AgentManaged:
+		pol = guardFloor()
+	}
+	pol.Normalize()
 
 	cl := d.classify(pol, tc)
+
+	// Compose the rest of the supervision chain onto the head verdict: a stricter
+	// ancestor verdict replaces it, and the governing posture rises to the
+	// strictest in the chain (so a Guard supervisor binds even an Observe subagent).
+	governPosture := pol.Posture
+	for _, anc := range chainTail(chain) {
+		anc.Normalize()
+		if ac := d.classify(anc, tc); policy.ActionStricter(ac.act, cl.act) {
+			ac.rule = "supervisor ceiling: " + ac.rule
+			cl = ac
+		}
+		governPosture = policy.StricterPosture(governPosture, anc.Posture)
+	}
 
 	// Task scope: a verified principal's token may carry a scope - the envelope
 	// a Person Server granted for this task. When present it caps capability on
@@ -125,7 +152,7 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 	// classifier's own holds (shell metacharacters, unmapped capabilities,
 	// capability/argument mismatches), which must not promise a ceremony that
 	// guard will never run.
-	if pol.Posture == policy.Guard && cl.act == policy.Quarantine {
+	if governPosture == policy.Guard && cl.act == policy.Quarantine {
 		cl.act = policy.Deny
 		if !strings.HasSuffix(cl.rule, "(guard)") {
 			cl.rule += " (guard)"
@@ -134,7 +161,7 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 
 	// Observe posture: a would-be deny or quarantine is recorded and allowed
 	// through, mirroring the kernel path's observe mode.
-	if pol.Posture == policy.Observe && cl.act != policy.Allow {
+	if governPosture == policy.Observe && cl.act != policy.Allow {
 		d.audit(ctx, env, tc, cl, pr, enforcer.DispObserve, true)
 		return acs.Verdict{
 			Decision:    acs.DecisionAllow,
@@ -233,22 +260,6 @@ func (d *Decider) resolveAsk(ctx context.Context, env *acs.Request, tc acs.ToolC
 	}, nil
 }
 
-// resolveIdentity turns the request's transport credential into a Principal via
-// the composition's IdentityResolver (aauth in the composed stack). No
-// credential, a failing resolver, or an invalid token all yield an honest
-// unverified principal; Verified is never fabricated here.
-// agentPolicy resolves the policy for the acting principal under agent-managed:
-// the agent's own policy when it has one, else the guard floor - so an
-// unenrolled, unverified, or policy-less caller is granted nothing.
-func (d *Decider) agentPolicy(pr seam.Principal) *policy.Policy {
-	if d.Comp != nil && d.Comp.Agents != nil {
-		if ap := d.Comp.Agents.AgentPolicyFor(pr); ap != nil {
-			return ap
-		}
-	}
-	return guardFloor()
-}
-
 // scopeForKind maps a classified action to the scope token a task envelope must
 // grant for it. Unknown kinds require no scope (the policy still governs them).
 func scopeForKind(k enforcer.EventKind) string {
@@ -287,6 +298,29 @@ func guardFloor() *policy.Policy {
 		Version: 1, Name: "guard-floor", Posture: policy.Guard,
 		Defaults: policy.Defaults{Exec: policy.Deny, FileWrite: policy.Deny, Egress: policy.Deny},
 	}
+}
+
+// agentChain returns the supervision chain governing pr, most-specific first. A
+// source that implements AgentChainSource gives the whole chain; otherwise it is
+// the single-mandate chain of AgentPolicyFor(pr), preserving prior behavior. An
+// empty result means no agent-plane mandate (the machine plane governs).
+func agentChain(src seam.AgentPolicySource, pr seam.Principal) []*policy.Policy {
+	if cs, ok := src.(seam.AgentChainSource); ok {
+		return cs.AgentChain(pr)
+	}
+	if m := src.AgentPolicyFor(pr); m != nil {
+		return []*policy.Policy{m}
+	}
+	return nil
+}
+
+// chainTail is the ancestor mandates to compose onto the head verdict (the chain
+// beyond its most-specific element).
+func chainTail(chain []*policy.Policy) []*policy.Policy {
+	if len(chain) < 2 {
+		return nil
+	}
+	return chain[1:]
 }
 
 func (d *Decider) resolveIdentity(ctx context.Context, env *acs.Request) seam.Principal {
