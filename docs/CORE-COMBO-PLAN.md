@@ -124,7 +124,7 @@ are missing, at the layer they cannot reach from userspace:
 | ACS asks for | We already have (repo / sibling) |
 |---|---|
 | Authenticated wire identity, "stronger rung" for high-impact | aauth-go (verified agent credential, parent-agent chain); `seam.Subject.SignedToken` + `Principal.Verified` already carry it |
-| The ASK flow / human approver growing Intent | humangate (nono-biogate, shipped v0.1.0) as the `seam.ApprovalGate` |
+| The ASK flow / human approver growing Intent | humangate (human-gate, shipped v0.1.0) as the `seam.ApprovalGate` |
 | Fail-closed enforcement | the enforcer is fail-closed by construction; `AutoDeny` is the default gate |
 | A floor that holds even when the agent does not cooperate | kernel BPF-LSM syscall gating - ACS hooks only see what the agent chooses to report |
 | Trace (OTel spans + OCSF events) | OCSF audit sink today; OTLP -> SIEM shipping in the platform audit work |

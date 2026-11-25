@@ -41,6 +41,20 @@ import (
 // gate honors context cancellation; on expiry the verdict is deny, fail-closed.
 const DefaultAskTimeout = 60 * time.Second
 
+// askTimeout resolves the live ceremony window: AskTimeoutFn when set, else the
+// static AskTimeout, else the default.
+func (d *Decider) askTimeout() time.Duration {
+	if d.AskTimeoutFn != nil {
+		if t := d.AskTimeoutFn(); t > 0 {
+			return t
+		}
+	}
+	if d.AskTimeout > 0 {
+		return d.AskTimeout
+	}
+	return DefaultAskTimeout
+}
+
 // Decider implements acs.Decider over a compose.Composition. Zero-value seams
 // fail closed: a nil composition or a failing policy load is an error (which
 // the acs-go guardian turns into a deny), and a quarantine with no approver is
@@ -51,6 +65,12 @@ type Decider struct {
 	// AskTimeout bounds the consent ceremony for one quarantined action.
 	// Zero means DefaultAskTimeout.
 	AskTimeout time.Duration
+
+	// AskTimeoutFn, when set, supplies the ceremony window live on each decision
+	// (it overrides AskTimeout). A host that lets an operator change the hold
+	// timeout at runtime points this at that live value, so the ACS ask and the
+	// kernel hold share one timeout without rebuilding the Decider.
+	AskTimeoutFn func() time.Duration
 
 	// AskPassthrough, when true, returns the ACS "ask" disposition for a
 	// quarantined action instead of resolving it on the composition's own
@@ -190,10 +210,7 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 
 	default: // policy.Quarantine: not in allow or deny, held fail-closed.
 		if d.DeferHolds {
-			timeout := d.AskTimeout
-			if timeout <= 0 {
-				timeout = DefaultAskTimeout
-			}
+			timeout := d.askTimeout()
 			d.audit(ctx, env, tc, cl, pr, enforcer.DispQuarantine, false)
 			return acs.Verdict{
 				Decision:    acs.DecisionDefer,
@@ -225,10 +242,7 @@ func (d *Decider) DecideToolCall(ctx context.Context, env *acs.Request, tc acs.T
 // composition's ApprovalGate and returns the final verdict. Timeout, error, and
 // no-approver all land on deny.
 func (d *Decider) resolveAsk(ctx context.Context, env *acs.Request, tc acs.ToolCallRequest, cl classified, pol *policy.Policy, pr seam.Principal) (acs.Verdict, error) {
-	timeout := d.AskTimeout
-	if timeout <= 0 {
-		timeout = DefaultAskTimeout
-	}
+	timeout := d.askTimeout()
 	actx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

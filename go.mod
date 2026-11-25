@@ -40,6 +40,6 @@ replace github.com/interposed/engine => ../engine
 
 replace github.com/aauth-dev/aauth-go => ../aauth-go
 
-replace github.com/interposed/human-gate => ../nono-biogate
+replace github.com/interposed/human-gate => ../human-gate
 
-replace github.com/keys-pub/go-libfido2 => ../nono-biogate/third_party/go-libfido2
+replace github.com/keys-pub/go-libfido2 => ../human-gate/third_party/go-libfido2
