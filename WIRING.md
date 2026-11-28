@@ -10,7 +10,7 @@ enforcer are wired; what remains is listed at the end.
 a `Principal`.
 
 - `go.mod` requires `github.com/aauth-dev/aauth-go`, replaced with the
-  interposed fork at a commit that adds `AuthClaims.ParentAgent` (see the note
+  interposed fork at `v0.3.1-interposed.1`, which adds `AuthClaims.ParentAgent` (see the note
   in the README).
 - When `Subject.SignedToken` is present and a trust anchor (`Verify.Resolver`)
   is configured, it calls `aauth.VerifyAuthToken`. On success it maps the
