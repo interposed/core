@@ -1,3 +1,8 @@
 /bin/
+/interposed
 *.test
 .DS_Store
+
+# a local Go workspace (see "Building with the kernel programs" in the README)
+go.work
+go.work.sum

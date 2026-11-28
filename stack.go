@@ -1,16 +1,14 @@
-// Package interposed assembles the three pieces into one running daemon: the
-// core enforcer, aauth-go identity, and the human gate for consent. It is the
-// well-tested repo that will become the shipping daemon; the legacy daemon is
-// archived once everything is migrated here.
+// Package interposed assembles the pieces into one running system: the engine
+// (the enforcer), aauth-go identity, and the human gate for consent.
 package interposed
 
 import (
+	"github.com/interposed/core/adapters"
 	"github.com/interposed/engine/compose"
 	"github.com/interposed/engine/enforcer"
 	"github.com/interposed/engine/seam"
 	"github.com/interposed/engine/seam/defaults"
 	"github.com/interposed/human-gate/coregate"
-	"github.com/interposed/core/adapters"
 )
 
 // Assemble wires the full core combo: the enforcer, a file policy source, an OCSF
