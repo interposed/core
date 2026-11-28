@@ -1,0 +1,22 @@
+core
+Copyright 2026 the interposed authors
+
+This product composes these separately published modules:
+
+  engine      https://github.com/interposed/engine      Apache License 2.0
+  human-gate  https://github.com/interposed/human-gate  Apache License 2.0
+  acs-go      https://github.com/interposed/acs-go      Apache License 2.0
+  aauth-go    https://github.com/aauth-dev/aauth-go     MIT License
+
+See each module for its own licence and notices.
+
+The guardian package serves the OWASP Agent Control Standard (ACS) wire through
+acs-go, which carries material derived from the standard's published schemas:
+
+  OWASP GenAI Security Project Agent Control Standard (ACS)
+  Copyright 2025-2026 The OWASP GenAI Security Project and the ACS contributors
+  https://github.com/GenAI-Security-Project/agent-control-standard
+
+The attribution and the upstream licence notices for that material are in
+acs-go's NOTICE file. This project is not affiliated with, sponsored by, or
+endorsed by the OWASP Foundation or the OWASP GenAI Security Project.
