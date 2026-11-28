@@ -21,6 +21,8 @@ github.com/interposed/acs-go v0.0.0-20261128211843-d30dab6a5e2f h1:TqpVT1KgyytzG
 github.com/interposed/acs-go v0.0.0-20261128211843-d30dab6a5e2f/go.mod h1:/0PwhehdvJMzgaP8UDGeAV0eHtSYhhPctOwm69zzXLw=
 github.com/interposed/engine v0.0.0-20261128211926-6a92504bb565 h1:vjzvg+TB+CMNStg05vo/gDXKhsxQ6kvDGS63vTkODrA=
 github.com/interposed/engine v0.0.0-20261128211926-6a92504bb565/go.mod h1:vwTRtKkC80wij7dfI/E1pJRDvoVvnIbwhPRQxZmCX5I=
+github.com/interposed/engine v0.1.0 h1:mJzSZDcPiJtGY4qfpdg/qpWNV4ObYEiRpNZJt1zE/tc=
+github.com/interposed/engine v0.1.0/go.mod h1:vwTRtKkC80wij7dfI/E1pJRDvoVvnIbwhPRQxZmCX5I=
 github.com/interposed/human-gate v0.1.1-0.20261128212058-a8e12591cba9 h1:dghp0iyfwHcEbBqDyMtbuCkTxORpoTf0ZAhQaYGoamA=
 github.com/interposed/human-gate v0.1.1-0.20261128212058-a8e12591cba9/go.mod h1:KgJ8vWjcjfnK/6id/0Yt3Der11Xme2xEqefF1SCOeDk=
 github.com/josharian/native v1.1.0 h1:uuaP0hAbW7Y4l0ZRQ6C9zfb7Mg1mbFKry/xzDAfmtLA=

@@ -6,7 +6,7 @@ require (
 	github.com/aauth-dev/aauth-go v0.3.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/interposed/acs-go v0.0.0-20261128211843-d30dab6a5e2f
-	github.com/interposed/engine v0.0.0-20261128211926-6a92504bb565
+	github.com/interposed/engine v0.1.0
 	github.com/interposed/human-gate v0.1.1-0.20261128212058-a8e12591cba9
 )
 
