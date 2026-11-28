@@ -5,9 +5,9 @@ go 1.27.4
 require (
 	github.com/aauth-dev/aauth-go v0.3.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/interposed/acs-go v0.0.0-20261128211843-d30dab6a5e2f
+	github.com/interposed/acs-go v0.1.0
 	github.com/interposed/engine v0.1.0
-	github.com/interposed/human-gate v0.1.1-0.20261128212058-a8e12591cba9
+	github.com/interposed/human-gate v0.1.1
 )
 
 require (
@@ -34,4 +34,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/aauth-dev/aauth-go => github.com/interposed/aauth-go v0.3.1-0.20261118153018-9515ebab5bd5
+replace github.com/aauth-dev/aauth-go => github.com/interposed/aauth-go v0.3.1-interposed.1

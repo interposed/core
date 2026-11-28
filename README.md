@@ -187,8 +187,8 @@ Stated plainly, so nobody has to find out the hard way:
 ## A note on aauth-go
 
 `go.mod` replaces `github.com/aauth-dev/aauth-go` with the
-[interposed fork](https://github.com/interposed/aauth-go) at a commit that adds
-`AuthClaims.ParentAgent`, which is not in an upstream release yet. Go does not
+[interposed fork](https://github.com/interposed/aauth-go) at tag `v0.3.1-interposed.1`, which
+adds `AuthClaims.ParentAgent` on top of upstream v0.3.0. Go does not
 apply a dependency's `replace` to the module that imports it, so if you import
 `core/adapters` from your own module, copy that `replace` line into your
 `go.mod` until the change is released upstream.
